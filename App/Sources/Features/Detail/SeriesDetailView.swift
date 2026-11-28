@@ -40,7 +40,7 @@ struct SeriesDetailView: View {
                                     selectedSeasonID = season.id
                                 }
                                 .buttonStyle(.bordered)
-                                .tint(season.id == selectedSeasonID ? .accentColor : .secondary)
+                                .tint(season.id == selectedSeasonID ? nil : Color.secondary)
                             }
                         }
                         .padding(.horizontal)
