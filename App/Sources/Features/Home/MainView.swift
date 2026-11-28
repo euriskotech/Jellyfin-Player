@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Signed-in shell: Home, Search and Settings tabs.
+/// Signed-in shell: Home, Search and Settings tabs, styled with the user's appearance settings.
 struct MainView: View {
     @State private var library: LibraryModel
 
@@ -26,5 +26,8 @@ struct MainView: View {
             .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .environment(library)
+        .environment(\.cardScale, library.appearance.cardSize.scale)
+        .tint(library.appearance.accent.color)
+        .preferredColorScheme(library.appearance.theme.colorScheme)
     }
 }

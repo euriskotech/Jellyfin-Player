@@ -5,23 +5,24 @@ A customisable Jellyfin client for iPhone, iPad and Apple TV, built with SwiftUI
 
 ## Status
 
-Steps 1 to 3 are in: connect to a server, pick a user (password or Quick Connect), stay signed in, and
+All four planned steps are in: connect to a server, pick a user (password or Quick Connect), stay signed in, and
 browse your library with Continue Watching, Next Up, Recently Added, library grids, collections, show and
 episode pages, and search. Playback uses Apple's own player, plays files directly when it can and
 asks the server to remux or transcode when it can't, and keeps Jellyfin's resume points and watched status
-in sync.
+in sync. Settings > Appearance sets the theme, accent colour and poster size, and Settings > Home Screen
+chooses and reorders the home rows (including a Favourites row). All settings are per user on each device.
 
 Collections leave out films from libraries you've hidden on the device or excluded from "My Media" in
 Jellyfin, and can also hide anything tagged as 3D.
 
-Coming next:
+Plan:
 
 1. ~~App skeleton, server sign-in, user picker, saved login~~
 2. ~~Library browsing: Continue Watching, Next Up, Recently Added, Movies, TV, Collections, search
    (collections only show items from libraries you've allowed)~~
 3. ~~Playback: direct play with transcode fallback, resume and watched sync, subtitle and audio defaults
    that stick~~
-4. Customisation: themes, accent colours, choose and reorder home rows
+4. ~~Customisation: themes, accent colours, choose and reorder home rows~~
 
 ## Getting started
 

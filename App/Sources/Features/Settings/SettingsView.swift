@@ -29,6 +29,19 @@ struct SettingsView: View {
                 Button("Sign Out", role: .destructive) { Task { await session.signOut() } }
             }
 
+            Section("Customise") {
+                NavigationLink {
+                    AppearanceSettingsView()
+                } label: {
+                    Label("Appearance", systemImage: "paintpalette")
+                }
+                NavigationLink {
+                    HomeLayoutSettingsView()
+                } label: {
+                    Label("Home Screen", systemImage: "rectangle.grid.1x2")
+                }
+            }
+
             Section {
                 Picker("Audio language", selection: $playback.audioLanguage) {
                     languageOptions(including: playback.audioLanguage)
