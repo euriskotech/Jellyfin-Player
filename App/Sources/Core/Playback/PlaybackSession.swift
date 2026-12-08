@@ -21,6 +21,8 @@ final class PlaybackSession {
     let item: BaseItemDto
     let selection: TrackSelection
     private let fromBeginning: Bool
+    let skipBackSeconds: Int
+    let skipForwardSeconds: Int
     private let client: JellyfinClient
     private let userID: String
 
@@ -30,6 +32,8 @@ final class PlaybackSession {
     /// Subtitle tracks in the order AVPlayer will list them, for matching up the chosen track.
     private(set) var subtitleStreams: [MediaStream] = []
     private(set) var subtitlesBurnedIn = false
+    /// The item with every field (chapters, trickplay), fetched when playback starts.
+    private(set) var details: BaseItemDto?
 
     init(item: BaseItemDto, selection: TrackSelection, fromBeginning: Bool = false, library: LibraryModel) {
         self.item = item
@@ -37,11 +41,40 @@ final class PlaybackSession {
         self.fromBeginning = fromBeginning
         client = library.client
         userID = library.session.account.userID
+        skipBackSeconds = library.playback.skipBackSeconds
+        skipForwardSeconds = library.playback.skipForwardSeconds
     }
 
     var startSeconds: Double {
         guard !fromBeginning, let ticks = item.userData?.playbackPositionTicks, ticks > 0, item.userData?.isPlayed != true else { return 0 }
         return Double(ticks) / 10_000_000
+    }
+
+    // MARK: Player extras
+
+    /// Fetches chapters and trickplay info, which list endpoints leave out.
+    func loadDetails() async {
+        guard details == nil, let itemID = item.id else { return }
+        details = try? await client.send(Paths.getItem(itemID: itemID, userID: userID)).value
+    }
+
+    var chapters: [PlayerChapter] {
+        let source = details?.chapters ?? item.chapters ?? []
+        return source.compactMap { chapter in
+            guard let ticks = chapter.startPositionTicks else { return nil }
+            return PlayerChapter(name: chapter.name ?? "", start: Double(ticks) / 10_000_000)
+        }
+        .sorted { $0.start < $1.start }
+    }
+
+    /// Running time from the server, used until the stream reports its own duration.
+    var runTimeSeconds: Double {
+        guard let ticks = item.runTimeTicks, ticks > 0 else { return 0 }
+        return Double(ticks) / 10_000_000
+    }
+
+    func makeTrickplay() -> TrickplayProvider? {
+        TrickplayProvider(item: details ?? item, mediaSourceID: mediaSourceID, client: client)
     }
 
     // MARK: Stream

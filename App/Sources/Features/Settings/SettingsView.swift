@@ -63,6 +63,23 @@ struct SettingsView: View {
             }
 
             Section {
+                Picker("Skip back", selection: $playback.skipBackSeconds) {
+                    ForEach(PlaybackPreferences.skipChoices, id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+                Picker("Skip forward", selection: $playback.skipForwardSeconds) {
+                    ForEach(PlaybackPreferences.skipChoices, id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+            } header: {
+                Text("Player")
+            } footer: {
+                #if os(tvOS)
+                Text("Click left or right on the remote to skip. Hold to scan, or swipe across the touch surface to scrub with previews; click to play from there, or press Back to return.")
+                #else
+                Text("Double-tap the left or right side of the video to skip. Drag the timeline to scrub; slide your finger up away from it for finer control.")
+                #endif
+            }
+
+            Section {
                 ForEach(library.libraries) { item in
                     Toggle(item.name ?? "Library", isOn: visibility(of: item))
                 }

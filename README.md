@@ -7,7 +7,7 @@ A customisable Jellyfin client for iPhone, iPad and Apple TV, built with SwiftUI
 
 All four planned steps are in: connect to a server, pick a user (password or Quick Connect), stay signed in, and
 browse your library with Continue Watching, Next Up, Recently Added, library grids, collections, show and
-episode pages, and search. Playback uses Apple's own player, plays files directly when it can and
+episode pages, and search. Playback uses the app's own player (big remote-friendly controls, scrubbing with previews), plays files directly when it can and
 asks the server to remux or transcode when it can't, and keeps Jellyfin's resume points and watched status
 in sync. Settings > Appearance sets the theme, accent colour and poster size, and Settings > Home Screen
 chooses and reorders the home rows (including a Favourites row). All settings are per user on each device.
@@ -56,6 +56,11 @@ App/Resources               Asset catalog
 - Subtitles: the app picks tracks from your defaults (Settings > Playback) every time something plays, tells
   the server explicitly when subtitles are off, and turns off AVPlayer's automatic track choice so the file's
   "default" flags and the system caption setting can't switch subtitles back on.
+- Player on Apple TV: click left/right to skip (lengths in Settings > Player), hold to scan, swipe across the
+  touch surface to scrub (slow swipes are precise, fast ones cover minutes), click to play from the preview or
+  press Back to return. Swipe down for big Subtitles / Audio / Speed / Chapters / Restart buttons.
+- Scrub previews use Jellyfin's trickplay images (enable "Trickplay image extraction" on the library in
+  Jellyfin 10.9+). Without them, files that play directly get frames straight from the video instead.
 - Picture-based subtitles (PGS, VobSub) are burned in by the server, since AVPlayer can't draw them.
 
 - Access tokens are stored in the Keychain. Server and user names are stored in UserDefaults.
