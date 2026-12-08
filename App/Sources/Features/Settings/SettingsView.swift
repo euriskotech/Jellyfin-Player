@@ -40,6 +40,11 @@ struct SettingsView: View {
                 } label: {
                     Label("Home Screen", systemImage: "rectangle.grid.1x2")
                 }
+                NavigationLink {
+                    StreamingSettingsView()
+                } label: {
+                    Label("Streaming (Netflix)", systemImage: "play.tv")
+                }
             }
 
             Section {

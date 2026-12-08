@@ -159,6 +159,17 @@ struct LibraryService {
         return ids
     }
 
+    /// Every film or show with just its provider IDs, to match against streaming catalogues.
+    func providerIndex(of types: [BaseItemKind]) async throws -> [BaseItemDto] {
+        var parameters = Paths.GetItemsParameters(userID: userID)
+        parameters.isRecursive = true
+        parameters.includeItemTypes = types
+        parameters.fields = [.providerIDs]
+        parameters.enableUserData = false
+        parameters.enableImages = false
+        return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
+    }
+
     // MARK: Details
 
     func item(id: String) async throws -> BaseItemDto {

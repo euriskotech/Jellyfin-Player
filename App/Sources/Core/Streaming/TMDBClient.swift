@@ -1,0 +1,303 @@
+import Foundation
+
+/// A film or show as TMDB describes it, used for titles that may not be in the Jellyfin library.
+struct TMDBTitle: Identifiable, Hashable {
+    enum Kind: String, Hashable {
+        case movie, tv
+    }
+
+    let kind: Kind
+    let tmdbID: Int
+    let title: String
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    /// "yyyy-mm-dd" release or first air date.
+    let date: String?
+    let rating: Double?
+    let popularity: Double?
+
+    var id: String { "\(kind.rawValue):\(tmdbID)" }
+
+    var year: String? {
+        guard let date, date.count >= 4 else { return nil }
+        return String(date.prefix(4))
+    }
+
+    func posterURL(width: Int = 342) -> URL? {
+        posterPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w\(width)\($0)") }
+    }
+
+    var backdropURL: URL? {
+        backdropPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w1280\($0)") }
+    }
+}
+
+/// Streaming services the app knows how to spot in TMDB's where-to-watch data.
+enum StreamingService: String, CaseIterable, Identifiable {
+    case netflix
+
+    var id: Self { self }
+
+    var name: String {
+        switch self {
+        case .netflix: "Netflix"
+        }
+    }
+
+    /// TMDB (JustWatch) provider IDs: the main plan, the plan with ads, and Netflix Kids.
+    var providerIDs: Set<Int> {
+        switch self {
+        case .netflix: [8, 1796, 175]
+        }
+    }
+
+    /// The provider ID used when browsing the service's catalogue.
+    var discoverProviderID: Int {
+        switch self {
+        case .netflix: 8
+        }
+    }
+}
+
+enum StreamingSort: String, CaseIterable, Identifiable {
+    case popular, newest, topRated
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .popular: "Popular"
+        case .newest: "Newest"
+        case .topRated: "Top Rated"
+        }
+    }
+
+    func sortBy(for kind: TMDBTitle.Kind) -> String {
+        switch self {
+        case .popular: "popularity.desc"
+        case .newest: kind == .movie ? "primary_release_date.desc" : "first_air_date.desc"
+        case .topRated: "vote_average.desc"
+        }
+    }
+}
+
+enum TMDBError: LocalizedError {
+    case noKey
+    case badKey
+    case server(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .noKey: "Add a TMDB API key in Settings > Streaming."
+        case .badKey: "TMDB didn't accept the API key. Check it in Settings > Streaming."
+        case let .server(code): "TMDB returned an error (\(code))."
+        }
+    }
+}
+
+/// The few TMDB endpoints the app uses. Where-to-watch data comes from JustWatch via TMDB.
+struct TMDBClient: Sendable {
+    let apiKey: String
+    /// e.g. "en-GB", for titles and overviews.
+    let language: String
+
+    private static let base = "https://api.themoviedb.org/3"
+
+    // MARK: Where to watch
+
+    struct RegionProviders: Decodable, Sendable {
+        let link: String?
+        let flatrate: [Provider]?
+        let ads: [Provider]?
+        let free: [Provider]?
+
+        /// Services included with a subscription (or free with ads), not rent or buy.
+        var streaming: [Provider] { (flatrate ?? []) + (ads ?? []) + (free ?? []) }
+    }
+
+    struct Provider: Decodable, Sendable {
+        let providerId: Int
+        let providerName: String
+    }
+
+    private struct ProvidersResponse: Decodable {
+        let results: [String: RegionProviders]
+    }
+
+    func providers(kind: TMDBTitle.Kind, id: Int) async throws -> [String: RegionProviders] {
+        let response: ProvidersResponse = try await get("/\(kind.rawValue)/\(id)/watch/providers")
+        return response.results
+    }
+
+    // MARK: Browsing a service
+
+    struct Page: Sendable {
+        let titles: [TMDBTitle]
+        let page: Int
+        let totalPages: Int
+    }
+
+    func discover(kind: TMDBTitle.Kind, providerID: Int, region: String, sort: StreamingSort, page: Int) async throws -> Page {
+        var query = [
+            "with_watch_providers": String(providerID),
+            "watch_region": region,
+            "with_watch_monetization_types": "flatrate|ads|free",
+            "sort_by": sort.sortBy(for: kind),
+            "include_adult": "false",
+            "page": String(page),
+        ]
+        switch sort {
+        case .topRated:
+            query["vote_count.gte"] = kind == .movie ? "300" : "150"
+        case .newest:
+            // Leave out titles announced for the future that have no date yet.
+            let today = Date().formatted(.iso8601.year().month().day())
+            query[kind == .movie ? "primary_release_date.lte" : "first_air_date.lte"] = today
+        case .popular:
+            break
+        }
+        let response: RawPage = try await get("/discover/\(kind.rawValue)", query: query)
+        return Page(
+            titles: response.results.compactMap { $0.title(kind: kind) },
+            page: response.page,
+            totalPages: min(response.totalPages, 500)
+        )
+    }
+
+    // MARK: Lookups
+
+    /// Finds the TMDB film or show for an IMDb ID, for items Jellyfin has no TMDB ID for.
+    func find(imdbID: String) async throws -> (kind: TMDBTitle.Kind, id: Int)? {
+        struct FindResponse: Decodable {
+            let movieResults: [RawTitle]
+            let tvResults: [RawTitle]
+        }
+        let response: FindResponse = try await get("/find/\(imdbID)", query: ["external_source": "imdb_id"])
+        if let movie = response.movieResults.first { return (.movie, movie.id) }
+        if let show = response.tvResults.first { return (.tv, show.id) }
+        return nil
+    }
+
+    /// A person's films and shows (acting, plus directing and creating), most popular first.
+    /// Talk shows, news and reality appearances are left out.
+    func credits(personID: Int) async throws -> [TMDBTitle] {
+        struct Credit: Decodable {
+            let id: Int
+            let mediaType: String?
+            let title: String?
+            let name: String?
+            let overview: String?
+            let posterPath: String?
+            let backdropPath: String?
+            let releaseDate: String?
+            let firstAirDate: String?
+            let voteAverage: Double?
+            let popularity: Double?
+            let genreIds: [Int]?
+            let character: String?
+            let job: String?
+        }
+        struct CreditsResponse: Decodable {
+            let cast: [Credit]
+            let crew: [Credit]
+        }
+        let response: CreditsResponse = try await get("/person/\(personID)/combined_credits")
+        let unscripted: Set<Int> = [10763, 10764, 10767] // news, reality, talk
+        let crewJobs: Set<String> = ["Director", "Creator", "Executive Producer"]
+
+        let credits = response.cast.filter { credit in
+            let character = credit.character?.lowercased() ?? ""
+            return !character.contains("self") && !character.contains("himself") && !character.contains("herself")
+        } + response.crew.filter { crewJobs.contains($0.job ?? "") }
+
+        var seen = Set<String>()
+        var titles: [TMDBTitle] = []
+        for credit in credits {
+            guard let kind = credit.mediaType.flatMap(TMDBTitle.Kind.init(rawValue:)),
+                  Set(credit.genreIds ?? []).isDisjoint(with: unscripted),
+                  let name = credit.title ?? credit.name
+            else { continue }
+            let title = TMDBTitle(
+                kind: kind,
+                tmdbID: credit.id,
+                title: name,
+                overview: credit.overview,
+                posterPath: credit.posterPath,
+                backdropPath: credit.backdropPath,
+                date: credit.releaseDate ?? credit.firstAirDate,
+                rating: credit.voteAverage,
+                popularity: credit.popularity
+            )
+            if seen.insert(title.id).inserted { titles.append(title) }
+        }
+        return titles.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
+    }
+
+    /// Checks the key with a cheap request.
+    func validate() async throws {
+        struct Configuration: Decodable {}
+        let _: Configuration = try await get("/configuration")
+    }
+
+    // MARK: Plumbing
+
+    private struct RawPage: Decodable {
+        let page: Int
+        let results: [RawTitle]
+        let totalPages: Int
+    }
+
+    private struct RawTitle: Decodable {
+        let id: Int
+        let title: String?
+        let name: String?
+        let overview: String?
+        let posterPath: String?
+        let backdropPath: String?
+        let releaseDate: String?
+        let firstAirDate: String?
+        let voteAverage: Double?
+        let popularity: Double?
+
+        func title(kind: TMDBTitle.Kind) -> TMDBTitle? {
+            guard let name = title ?? name else { return nil }
+            return TMDBTitle(
+                kind: kind,
+                tmdbID: id,
+                title: name,
+                overview: overview,
+                posterPath: posterPath,
+                backdropPath: backdropPath,
+                date: (releaseDate ?? firstAirDate).flatMap { $0.isEmpty ? nil : $0 },
+                rating: voteAverage,
+                popularity: popularity
+            )
+        }
+    }
+
+    /// TMDB accepts either a short v3 API key (as a query parameter) or a long v4 read access token (as a bearer token).
+    private var usesBearerToken: Bool { apiKey.count > 40 }
+
+    private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
+        guard !apiKey.isEmpty else { throw TMDBError.noKey }
+        var components = URLComponents(string: Self.base + path)!
+        var items = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        items.append(URLQueryItem(name: "language", value: language))
+        if !usesBearerToken { items.append(URLQueryItem(name: "api_key", value: apiKey)) }
+        components.queryItems = items
+
+        var request = URLRequest(url: components.url!)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if usesBearerToken { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw TMDBError.badKey }
+        guard (200..<300).contains(status) else { throw TMDBError.server(status) }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: data)
+    }
+}

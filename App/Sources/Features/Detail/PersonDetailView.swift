@@ -7,6 +7,8 @@ struct PersonDetailView: View {
     @State private var person: BaseItemDto
     @State private var films: [BaseItemDto] = []
     @State private var shows: [BaseItemDto] = []
+    /// Their films and shows on Netflix that aren't in the library.
+    @State private var onNetflix: [TMDBTitle] = []
     @State private var isLoading = true
     @State private var showFullBio = false
 
@@ -40,6 +42,10 @@ struct PersonDetailView: View {
                 if !shows.isEmpty {
                     ItemRow(title: "TV Shows (\(shows.count))", items: shows)
                 }
+                if !onNetflix.isEmpty {
+                    StreamingTitleRow(title: "Not in Your Library", titles: onNetflix)
+                    JustWatchCredit().padding(.horizontal)
+                }
             }
             .padding(.bottom, 60)
         }
@@ -49,6 +55,7 @@ struct PersonDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await load() }
+        .task(id: person.providerID("Tmdb")) { await loadNetflix() }
     }
 
     private var header: some View {
@@ -98,5 +105,14 @@ struct PersonDetailView: View {
         // Leave out anything from hidden or excluded libraries, like collections do.
         films = (try? await library.removingHidden(result.films)) ?? result.films
         shows = (try? await library.removingHidden(result.shows)) ?? result.shows
+    }
+
+    private func loadNetflix() async {
+        guard library.streaming.isEnabled, let tmdbID = person.tmdbID else { return }
+        async let movies: Void = library.loadTMDBIndex(.movie)
+        async let series: Void = library.loadTMDBIndex(.tv)
+        let titles = await library.streaming.titles(forPersonTMDBID: tmdbID, on: .netflix)
+        _ = await (movies, series)
+        onNetflix = titles.filter { !library.isInLibrary($0) }
     }
 }

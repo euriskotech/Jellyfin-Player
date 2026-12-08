@@ -11,9 +11,12 @@ final class LibraryModel {
     let settings: LibrarySettings
     let playback: PlaybackPreferences
     let appearance: AppearanceSettings
+    let streaming = StreamingModel()
 
     private(set) var libraries: [BaseItemDto] = []
     private var excludedItemIDsCache: (libraries: Set<String>, ids: Set<String>)?
+    /// Films and shows in the library by TMDB ID, so streaming titles can say "In your library".
+    private var tmdbIndex: [TMDBTitle.Kind: [Int: BaseItemDto]] = [:]
 
     init(session: UserSession) {
         self.session = session
@@ -53,9 +56,10 @@ final class LibraryModel {
 
     /// Every row the home screen could show, before the user's order and visibility are applied.
     var availableHomeSections: [HomeSection] {
-        HomeSection.fixed + recentlyAddedLibraries.compactMap { library in
-            library.id.map { HomeSection.recentlyAdded(libraryID: $0) }
-        }
+        HomeSection.fixed
+            + recentlyAddedLibraries.compactMap { library in library.id.map { HomeSection.recentlyAdded(libraryID: $0) } }
+            // The Netflix row only exists once a TMDB key is set up.
+            + (streaming.isEnabled ? [.notInLibraryOnNetflix] : [])
     }
 
     func libraryName(id: String) -> String {
@@ -93,5 +97,27 @@ final class LibraryModel {
         let ids = try await service.itemIDs(inLibraries: libraries)
         excludedItemIDsCache = (libraries, ids)
         return ids
+    }
+
+    // MARK: Matching streaming titles
+
+    /// The Jellyfin film or show for a TMDB title, once that kind has been indexed.
+    func libraryItem(matching title: TMDBTitle) -> BaseItemDto? {
+        tmdbIndex[title.kind]?[title.tmdbID]
+    }
+
+    func isInLibrary(_ title: TMDBTitle) -> Bool { libraryItem(matching: title) != nil }
+
+    /// Builds the TMDB index for films or shows, once per session. Hidden libraries are left out.
+    func loadTMDBIndex(_ kind: TMDBTitle.Kind) async {
+        guard tmdbIndex[kind] == nil else { return }
+        let types: [BaseItemKind] = kind == .movie ? [.movie] : [.series]
+        guard let items = try? await service.providerIndex(of: types) else { return }
+        let visible = (try? await removingHidden(items)) ?? items
+        var index: [Int: BaseItemDto] = [:]
+        for item in visible {
+            if let id = item.tmdbID, index[id] == nil { index[id] = item }
+        }
+        tmdbIndex[kind] = index
     }
 }
