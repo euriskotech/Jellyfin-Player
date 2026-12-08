@@ -49,6 +49,17 @@ final class PlaybackPreferences {
         didSet { defaults.set(subtitleMode.rawValue, forKey: key("subtitle-mode")) }
     }
 
+    /// Seconds jumped by a click left (back) or right (forward) on the remote, or the skip buttons.
+    var skipBackSeconds: Int {
+        didSet { defaults.set(skipBackSeconds, forKey: key("skip-back")) }
+    }
+
+    var skipForwardSeconds: Int {
+        didSet { defaults.set(skipForwardSeconds, forKey: key("skip-forward")) }
+    }
+
+    static let skipChoices = [5, 10, 15, 30, 60]
+
     /// First run takes its defaults from the user's Jellyfin settings, then the device language.
     init(accountID: String, configuration: UserConfiguration?) {
         self.accountID = accountID
@@ -60,6 +71,10 @@ final class PlaybackPreferences {
         subtitleLanguage = stored("subtitle-language")
             ?? Languages.normalise(configuration?.subtitleLanguagePreference)
             ?? Languages.deviceDefault
+
+        let storedInt = { (name: String) in UserDefaults.standard.object(forKey: "\(accountID)|\(name)") as? Int }
+        skipBackSeconds = storedInt("skip-back") ?? 10
+        skipForwardSeconds = storedInt("skip-forward") ?? 30
 
         if let raw = stored("subtitle-mode"), let mode = SubtitleMode(rawValue: raw) {
             subtitleMode = mode
