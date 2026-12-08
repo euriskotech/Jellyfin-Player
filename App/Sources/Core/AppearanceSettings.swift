@@ -116,6 +116,11 @@ final class AppearanceSettings {
         didSet { defaults.set(cardSize.rawValue, forKey: key("card-size")) }
     }
 
+    /// Colour film and show pages from their artwork. Off gives them a neutral dark look.
+    var artworkColours: Bool {
+        didSet { defaults.set(artworkColours, forKey: key("artwork-colours")) }
+    }
+
     /// Saved order of home rows, by id. Rows not in here yet (such as a new library) go at the end.
     private(set) var sectionOrder: [String] {
         didSet { defaults.set(sectionOrder, forKey: key("home-order")) }
@@ -132,6 +137,7 @@ final class AppearanceSettings {
         theme = store.string(forKey: prefix + "theme").flatMap(ThemeMode.init(rawValue:)) ?? .system
         accent = store.string(forKey: prefix + "accent").flatMap(AccentChoice.init(rawValue:)) ?? .jellyfin
         cardSize = store.string(forKey: prefix + "card-size").flatMap(CardSize.init(rawValue:)) ?? .medium
+        artworkColours = store.object(forKey: prefix + "artwork-colours") as? Bool ?? true
         sectionOrder = store.stringArray(forKey: prefix + "home-order") ?? []
         hiddenSections = Set(store.stringArray(forKey: prefix + "home-hidden") ?? [])
     }

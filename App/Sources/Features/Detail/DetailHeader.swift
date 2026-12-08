@@ -1,60 +1,138 @@
 import JellyfinAPI
 import SwiftUI
 
-/// Backdrop, title, facts and overview shared by film, episode and show pages.
-struct DetailHeader: View {
-    @Environment(LibraryModel.self) private var library
-    let item: BaseItemDto
-
+enum DetailMetrics {
     #if os(tvOS)
-    private let backdropHeight: CGFloat = 600
+    static let margin: CGFloat = 20
+    static let sectionSpacing: CGFloat = 50
+    static let textMaxWidth: CGFloat = 1100
+    /// Share of the screen the backdrop fills, and where the title starts.
+    static let imageFraction: CGFloat = 1
+    static let textStartFraction: CGFloat = 0.42
+    static let logoSize = CGSize(width: 640, height: 200)
     #else
-    private let backdropHeight: CGFloat = 260
+    static let margin: CGFloat = 24
+    static let sectionSpacing: CGFloat = 30
+    static let textMaxWidth: CGFloat = 720
+    static let imageFraction: CGFloat = 0.62
+    static let textStartFraction: CGFloat = 0.36
+    static let logoSize = CGSize(width: 420, height: 130)
     #endif
+}
+
+/// Full-bleed backdrop that fades into the page colour, with the logo or title,
+/// facts and overview laid over it, and the page's buttons underneath.
+struct DetailHero<Actions: View>: View {
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.artworkTheme) private var theme
+    let item: BaseItemDto
+    @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        ZStack(alignment: .top) {
             RemoteImage(url: library.client.backdropURL(for: item))
-                .frame(height: backdropHeight)
+                .containerRelativeFrame(.vertical) { height, _ in height * DetailMetrics.imageFraction }
                 .frame(maxWidth: .infinity)
                 .clipped()
-                .overlay(alignment: .bottomLeading) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if item.type == .episode, let series = item.seriesName {
-                            Text(series).font(.headline).foregroundStyle(.white.opacity(0.85))
-                        }
-                        Text(item.name ?? "Untitled")
-                            .font(.largeTitle.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
+                .overlay { fades }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .containerRelativeFrame(.vertical) { height, _ in height * DetailMetrics.textStartFraction }
+                VStack(alignment: .leading, spacing: 14) {
+                    titleBlock
+                    FactsLine(item: item)
+                    if let tagline = item.taglines?.first, !tagline.isEmpty {
+                        Text(tagline).font(.headline).italic()
                     }
-                    .padding()
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(4)
+                    }
+                    if let genres = item.genres, !genres.isEmpty {
+                        Text(genres.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    actions()
+                        .padding(.top, 6)
                 }
+                .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
+                .shadow(color: .black.opacity(0.35), radius: 8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DetailMetrics.margin)
+        }
+        .foregroundStyle(.white)
+    }
 
-            VStack(alignment: .leading, spacing: 12) {
-                FactsLine(item: item)
+    /// Bottom fade into the page colour, plus a side fade so text stays readable over bright artwork.
+    private var fades: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: theme.background.opacity(0), location: 0.3),
+                    .init(color: theme.background.opacity(0.7), location: 0.7),
+                    .init(color: theme.background, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            LinearGradient(
+                colors: [theme.background.opacity(0.75), theme.background.opacity(0)],
+                startPoint: .leading,
+                endPoint: UnitPoint(x: 0.7, y: 0.5)
+            )
+        }
+    }
 
-                if let tagline = item.taglines?.first {
-                    Text(tagline).font(.headline).italic()
-                }
-                if let overview = item.overview, !overview.isEmpty {
-                    Text(overview)
-                        .foregroundStyle(.secondary)
-                        #if os(tvOS)
-                        .lineLimit(5)
-                        #endif
-                }
-                if let genres = item.genres, !genres.isEmpty {
-                    Text(genres.joined(separator: ", "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    @ViewBuilder private var titleBlock: some View {
+        if item.type == .episode {
+            VStack(alignment: .leading, spacing: 8) {
+                LogoOrTitle(
+                    url: library.client.imageURL(itemID: item.parentLogoItemID, type: .logo, tag: item.parentLogoImageTag, maxWidth: 600),
+                    title: item.seriesName ?? "",
+                    font: .title2.bold(),
+                    scale: 0.6
+                )
+                Text(item.name ?? "Episode")
+                    .font(.largeTitle.bold())
+                    .lineLimit(2)
+            }
+        } else {
+            LogoOrTitle(url: library.client.logoURL(for: item), title: item.name ?? "Untitled", font: .largeTitle.bold(), scale: 1)
+        }
+    }
+}
+
+/// The item's logo artwork when it has one, otherwise its name in large type.
+private struct LogoOrTitle: View {
+    let url: URL?
+    let title: String
+    let font: Font
+    let scale: CGFloat
+
+    var body: some View {
+        if let url {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: DetailMetrics.logoSize.width * scale,
+                               maxHeight: DetailMetrics.logoSize.height * scale,
+                               alignment: .leading)
+                        .accessibilityLabel(title)
+                } else {
+                    titleText
                 }
             }
-            .padding(.horizontal)
+        } else {
+            titleText
         }
+    }
+
+    private var titleText: some View {
+        Text(title).font(font).lineLimit(2)
     }
 }
 
@@ -64,7 +142,7 @@ struct FactsLine: View {
 
     var body: some View {
         let facts: [String] = [
-            item.type == .episode ? item.displaySubtitle : item.productionYear.map(String.init),
+            item.type == .episode ? item.seasonEpisodeText : item.productionYear.map(String.init),
             item.officialRating,
             item.runtimeText,
             item.communityRating.map { String(format: "★ %.1f", $0) },
@@ -75,5 +153,13 @@ struct FactsLine: View {
         Text(facts.joined(separator: " · "))
             .font(.subheadline)
             .foregroundStyle(.secondary)
+    }
+}
+
+private extension BaseItemDto {
+    /// "S2 · E5"
+    var seasonEpisodeText: String? {
+        let parts = [parentIndexNumber.map { "S\($0)" }, indexNumber.map { "E\($0)" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

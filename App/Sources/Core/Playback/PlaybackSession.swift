@@ -25,6 +25,8 @@ final class PlaybackSession {
     let skipForwardSeconds: Int
     private let client: JellyfinClient
     private let userID: String
+    /// The version (media source) the user picked, for films with more than one.
+    private let requestedSourceID: String?
 
     private(set) var playSessionID: String?
     private(set) var mediaSourceID: String?
@@ -35,8 +37,15 @@ final class PlaybackSession {
     /// The item with every field (chapters, trickplay), fetched when playback starts.
     private(set) var details: BaseItemDto?
 
-    init(item: BaseItemDto, selection: TrackSelection, fromBeginning: Bool = false, library: LibraryModel) {
+    init(
+        item: BaseItemDto,
+        selection: TrackSelection,
+        mediaSourceID: String? = nil,
+        fromBeginning: Bool = false,
+        library: LibraryModel
+    ) {
         self.item = item
+        requestedSourceID = mediaSourceID
         self.selection = selection
         self.fromBeginning = fromBeginning
         client = library.client
@@ -95,13 +104,13 @@ final class PlaybackSession {
         request.audioStreamIndex = selection.audioIndex
         // -1 tells the server explicitly that subtitles are off, rather than "use the file's default".
         request.subtitleStreamIndex = selection.subtitleIndex ?? -1
-        request.mediaSourceID = item.mediaSources?.first?.id
+        request.mediaSourceID = requestedSourceID ?? item.mediaSources?.first?.id
 
         let response = try await client.send(
             Paths.getPostedPlaybackInfo(itemID: itemID, parameters: .init(userID: userID), request)
         ).value
 
-        guard let source = response.mediaSources?.first else { throw PlaybackError.noMediaSource }
+        guard let source = response.mediaSources?.first(where: { $0.id == request.mediaSourceID }) ?? response.mediaSources?.first else { throw PlaybackError.noMediaSource }
         playSessionID = response.playSessionID
         mediaSourceID = source.id
 
