@@ -57,6 +57,18 @@ struct LibraryService {
         return try await client.send(Paths.getLatestMedia(parameters: parameters)).value
     }
 
+    func favourites(limit: Int = 30) async throws -> [BaseItemDto] {
+        var parameters = Paths.GetItemsParameters(userID: userID)
+        parameters.isRecursive = true
+        parameters.isFavorite = true
+        parameters.includeItemTypes = [.movie, .series, .episode, .boxSet]
+        parameters.sortBy = [.sortName]
+        parameters.limit = limit
+        parameters.fields = Self.listFields
+        parameters.enableUserData = true
+        return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
+    }
+
     // MARK: Libraries
 
     enum Sort: String, CaseIterable, Identifiable {

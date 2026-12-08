@@ -10,6 +10,7 @@ final class LibraryModel {
     let service: LibraryService
     let settings: LibrarySettings
     let playback: PlaybackPreferences
+    let appearance: AppearanceSettings
 
     private(set) var libraries: [BaseItemDto] = []
     private var excludedItemIDsCache: (libraries: Set<String>, ids: Set<String>)?
@@ -18,6 +19,7 @@ final class LibraryModel {
         self.session = session
         service = LibraryService(session: session)
         settings = LibrarySettings(accountID: session.account.id)
+        appearance = AppearanceSettings(accountID: session.account.id)
         playback = PlaybackPreferences(accountID: session.account.id, configuration: session.user.configuration)
     }
 
@@ -47,6 +49,17 @@ final class LibraryModel {
         return homeLibraries.filter { library in
             !excluded.contains(library.id ?? "") && library.collectionType != .boxsets && library.collectionType != .playlists
         }
+    }
+
+    /// Every row the home screen could show, before the user's order and visibility are applied.
+    var availableHomeSections: [HomeSection] {
+        HomeSection.fixed + recentlyAddedLibraries.compactMap { library in
+            library.id.map { HomeSection.recentlyAdded(libraryID: $0) }
+        }
+    }
+
+    func libraryName(id: String) -> String {
+        libraries.first { $0.id == id }?.name ?? "Library"
     }
 
     /// Libraries whose items must never appear inside a collection:

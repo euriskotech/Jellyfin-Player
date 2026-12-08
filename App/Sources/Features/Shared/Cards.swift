@@ -39,7 +39,7 @@ struct ProgressBar: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(.black.opacity(0.5))
-                Capsule().fill(Color.accentColor).frame(width: proxy.size.width * value)
+                Capsule().fill(.tint).frame(width: proxy.size.width * value)
             }
         }
         .frame(height: 4)
@@ -51,7 +51,7 @@ struct WatchedBadge: View {
     var body: some View {
         Image(systemName: "checkmark.circle.fill")
             .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, Color.accentColor)
+            .foregroundStyle(.white, .tint)
             .font(.title3)
             .padding(6)
     }
@@ -61,12 +61,15 @@ struct WatchedBadge: View {
 struct PosterCard: View {
     @Environment(LibraryModel.self) private var library
     let item: BaseItemDto
-    var width: CGFloat = CardMetrics.posterWidth
+    var width: CGFloat?
+    @Environment(\.cardScale) private var scale
+
+    private var size: CGFloat { (width ?? CardMetrics.posterWidth) * scale }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             RemoteImage(url: library.client.posterURL(for: item))
-                .frame(width: width, height: width * 1.5)
+                .frame(width: size, height: size * 1.5)
                 .overlay(alignment: .topTrailing) {
                     if item.isPlayed { WatchedBadge() }
                 }
@@ -85,7 +88,7 @@ struct PosterCard: View {
                     .lineLimit(1)
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: size, alignment: .leading)
     }
 }
 
@@ -93,12 +96,15 @@ struct PosterCard: View {
 struct LandscapeCard: View {
     @Environment(LibraryModel.self) private var library
     let item: BaseItemDto
-    var width: CGFloat = CardMetrics.landscapeWidth
+    var width: CGFloat?
+    @Environment(\.cardScale) private var scale
+
+    private var size: CGFloat { (width ?? CardMetrics.landscapeWidth) * scale }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             RemoteImage(url: library.client.landscapeURL(for: item))
-                .frame(width: width, height: width * 9 / 16)
+                .frame(width: size, height: size * 9 / 16)
                 .overlay(alignment: .topTrailing) {
                     if item.isPlayed { WatchedBadge() }
                 }
@@ -117,7 +123,7 @@ struct LandscapeCard: View {
                     .lineLimit(1)
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: size, alignment: .leading)
     }
 }
 
@@ -177,12 +183,13 @@ struct ItemRow: View {
 
 /// Grid of posters used for libraries, collections and search.
 struct PosterGrid<Footer: View>: View {
+    @Environment(\.cardScale) private var scale
     let items: [BaseItemDto]
     var onItemAppear: ((BaseItemDto) -> Void)?
     @ViewBuilder var footer: () -> Footer
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: CardMetrics.gridMinimum), spacing: CardMetrics.rowSpacing, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: CardMetrics.gridMinimum * scale), spacing: CardMetrics.rowSpacing, alignment: .top)],
                   spacing: CardMetrics.rowSpacing * 1.5) {
             ForEach(items) { item in
                 NavigationLink(value: item) {

@@ -6,23 +6,22 @@ struct HomeView: View {
 
     @State private var continueWatching: [BaseItemDto] = []
     @State private var nextUp: [BaseItemDto] = []
-    @State private var recentlyAdded: [RecentRow] = []
+    @State private var favourites: [BaseItemDto] = []
+    @State private var recentlyAdded: [String: [BaseItemDto]] = [:]
+    @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var error: String?
 
-    private var isEmpty: Bool {
-        continueWatching.isEmpty && nextUp.isEmpty && recentlyAdded.isEmpty && library.homeLibraries.isEmpty
+    private var sections: [HomeSection] {
+        library.appearance.visibleSections(available: library.availableHomeSections)
     }
 
     var body: some View {
-        LoadState(isLoading: isLoading, error: error, isEmpty: isEmpty, retry: load) {
+        LoadState(isLoading: isLoading || !hasLoaded, error: error, isEmpty: !hasLoaded, retry: load) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    LibrariesRow(libraries: library.homeLibraries)
-                    ItemRow(title: "Continue Watching", items: continueWatching, style: .landscape)
-                    ItemRow(title: "Next Up", items: nextUp, style: .landscape)
-                    ForEach(recentlyAdded) { row in
-                        ItemRow(title: "Recently Added in \(row.library.name ?? "Library")", items: row.items)
+                    ForEach(sections) { section in
+                        row(for: section)
                     }
                 }
                 .padding(.vertical)
@@ -30,7 +29,23 @@ struct HomeView: View {
             .refreshable { await load() }
         }
         .navigationTitle("Home")
-        .task { if isEmpty { await load() } }
+        .task { if !hasLoaded { await load() } }
+    }
+
+    @ViewBuilder
+    private func row(for section: HomeSection) -> some View {
+        switch section {
+        case .libraries:
+            LibrariesRow(libraries: library.homeLibraries)
+        case .continueWatching:
+            ItemRow(title: "Continue Watching", items: continueWatching, style: .landscape)
+        case .nextUp:
+            ItemRow(title: "Next Up", items: nextUp, style: .landscape)
+        case .favourites:
+            ItemRow(title: "Favourites", items: favourites)
+        case let .recentlyAdded(libraryID):
+            ItemRow(title: "Recently Added in \(library.libraryName(id: libraryID))", items: recentlyAdded[libraryID] ?? [])
+        }
     }
 
     private func load() async {
@@ -48,27 +63,25 @@ struct HomeView: View {
         let service = library.service
         async let resume = try? service.continueWatching()
         async let upNext = try? service.nextUp()
+        async let favs = try? service.favourites()
         continueWatching = await resume ?? []
         nextUp = await upNext ?? []
+        favourites = await favs ?? []
 
-        var rows: [RecentRow] = []
+        var latest: [String: [BaseItemDto]] = [:]
         for lib in library.recentlyAddedLibraries {
-            let items = (try? await service.recentlyAdded(in: lib)) ?? []
-            if !items.isEmpty { rows.append(RecentRow(library: lib, items: items)) }
+            guard let id = lib.id else { continue }
+            latest[id] = (try? await service.recentlyAdded(in: lib)) ?? []
         }
-        recentlyAdded = rows
+        recentlyAdded = latest
+        hasLoaded = true
     }
-}
-
-struct RecentRow: Identifiable {
-    let library: BaseItemDto
-    let items: [BaseItemDto]
-    var id: String { library.id ?? library.name ?? "" }
 }
 
 /// Tiles for each library on the home screen.
 private struct LibrariesRow: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(\.cardScale) private var scale
     let libraries: [BaseItemDto]
 
     var body: some View {
@@ -80,6 +93,7 @@ private struct LibrariesRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: CardMetrics.rowSpacing) {
                         ForEach(libraries) { item in
+                            let width = CardMetrics.landscapeWidth * scale
                             NavigationLink(value: item) {
                                 RemoteImage(url: library.client.imageURL(
                                     itemID: item.id,
@@ -87,7 +101,7 @@ private struct LibrariesRow: View {
                                     tag: item.imageTags?[ImageType.primary.rawValue],
                                     maxWidth: 700
                                 ))
-                                .frame(width: CardMetrics.landscapeWidth, height: CardMetrics.landscapeWidth * 9 / 16)
+                                .frame(width: width, height: width * 9 / 16)
                                 .overlay {
                                     if item.imageTags?[ImageType.primary.rawValue] == nil {
                                         Text(item.name ?? "Library").font(.headline)
