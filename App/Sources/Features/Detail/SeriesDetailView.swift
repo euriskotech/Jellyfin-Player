@@ -1,7 +1,8 @@
 import JellyfinAPI
 import SwiftUI
 
-/// Show page with a season picker and its episodes.
+/// Show page coloured from its artwork: big backdrop, season buttons, episodes side by side,
+/// then extras and cast & crew.
 struct SeriesDetailView: View {
     @Environment(LibraryModel.self) private var library
     @State private var series: BaseItemDto
@@ -12,6 +13,7 @@ struct SeriesDetailView: View {
     @State private var selectedSeasonID: String?
     @State private var episodes: [BaseItemDto] = []
     @State private var isLoadingEpisodes = false
+    @State private var extras: [BaseItemDto] = []
 
     init(item: BaseItemDto) {
         if item.type == .season {
@@ -27,45 +29,38 @@ struct SeriesDetailView: View {
         }
     }
 
+    private var seasonOptions: [ChipOption] {
+        seasons.compactMap { season in
+            season.id.map { ChipOption(id: $0, title: season.name ?? "Season") }
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                DetailHeader(item: series)
+            VStack(alignment: .leading, spacing: DetailMetrics.sectionSpacing) {
+                DetailHero(item: series) { EmptyView() }
 
-                if !seasons.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(seasons) { season in
-                                Button(season.name ?? "Season") {
-                                    selectedSeasonID = season.id
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(season.id == selectedSeasonID ? nil : Color.secondary)
-                            }
-                        }
-                        .padding(.horizontal)
-                        #if os(tvOS)
-                        .padding(.vertical, 20)
-                        #endif
+                VStack(alignment: .leading, spacing: 16) {
+                    if !seasonOptions.isEmpty {
+                        ChipPicker(options: seasonOptions, selection: $selectedSeasonID)
                     }
-                }
-
-                if isLoadingEpisodes {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-
-                LazyVStack(alignment: .leading, spacing: CardMetrics.rowSpacing) {
-                    ForEach(episodes) { episode in
-                        NavigationLink(value: episode) {
-                            EpisodeRow(episode: episode)
-                        }
-                        .cardButtonStyle()
+                    if isLoadingEpisodes && episodes.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity)
                     }
+                    EpisodeStrip(episodes: episodes)
                 }
-                .padding(.horizontal)
+
+                if !extras.isEmpty {
+                    DetailSection(title: "Extras") { ExtrasRow(extras: extras) }
+                }
+                if let people = series.people, !people.isEmpty {
+                    DetailSection(title: "Cast & Crew") { CastRow(people: people) }
+                }
             }
-            .padding(.bottom, 40)
+            .padding(.bottom, 60)
         }
+        .ignoresSafeArea(edges: .top)
+        .artworkThemed(by: series)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -83,6 +78,7 @@ struct SeriesDetailView: View {
         selectedSeasonID = initialSeasonID
             ?? seasons.first(where: { ($0.userData?.unplayedItemCount ?? 0) > 0 })?.id
             ?? seasons.first?.id
+        extras = await library.service.extras(for: series)
     }
 
     private func loadEpisodes() async {
@@ -90,56 +86,5 @@ struct SeriesDetailView: View {
         isLoadingEpisodes = true
         defer { isLoadingEpisodes = false }
         episodes = (try? await library.service.episodes(of: series, season: season)) ?? []
-    }
-}
-
-private struct EpisodeRow: View {
-    let episode: BaseItemDto
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            LandscapeCardImage(item: episode)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(episode.indexNumber.map { "\($0). " } ?? "")\(episode.name ?? "Episode")")
-                    .font(.headline)
-                    .lineLimit(2)
-                if let runtime = episode.runtimeText {
-                    Text(runtime).font(.caption).foregroundStyle(.secondary)
-                }
-                if let overview = episode.overview {
-                    Text(overview)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-}
-
-/// Just the image part of a landscape card, for list rows.
-private struct LandscapeCardImage: View {
-    @Environment(LibraryModel.self) private var library
-    let item: BaseItemDto
-
-    #if os(tvOS)
-    private let width: CGFloat = 360
-    #else
-    private let width: CGFloat = 150
-    #endif
-
-    var body: some View {
-        RemoteImage(url: library.client.landscapeURL(for: item))
-            .frame(width: width, height: width * 9 / 16)
-            .overlay(alignment: .topTrailing) {
-                if item.isPlayed { WatchedBadge() }
-            }
-            .overlay(alignment: .bottom) {
-                if let progress = item.progress, !item.isPlayed { ProgressBar(value: progress) }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

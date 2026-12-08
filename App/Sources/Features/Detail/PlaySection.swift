@@ -5,6 +5,8 @@ import SwiftUI
 struct PlaySection: View {
     @Environment(LibraryModel.self) private var library
     let item: BaseItemDto
+    /// Which version to play when the film has several. Nil plays the first.
+    var mediaSourceID: String?
     /// Called after the player closes, so the page can refresh its resume point and watched state.
     var onPlaybackFinished: () async -> Void = {}
 
@@ -13,7 +15,8 @@ struct PlaySection: View {
     @State private var errorMessage: String?
 
     private var streams: [MediaStream] {
-        item.mediaSources?.first?.mediaStreams ?? item.mediaStreams ?? []
+        let source = item.mediaSources?.first(where: { $0.id == mediaSourceID }) ?? item.mediaSources?.first
+        return source?.mediaStreams ?? item.mediaStreams ?? []
     }
 
     private var audioStreams: [MediaStream] { streams.filter { $0.type == .audio } }
@@ -95,7 +98,13 @@ struct PlaySection: View {
         guard !isStarting else { return }
         isStarting = true
         errorMessage = nil
-        let session = PlaybackSession(item: item, selection: selection, fromBeginning: fromBeginning, library: library)
+        let session = PlaybackSession(
+            item: item,
+            selection: selection,
+            mediaSourceID: mediaSourceID,
+            fromBeginning: fromBeginning,
+            library: library
+        )
         Task {
             defer { isStarting = false }
             do {

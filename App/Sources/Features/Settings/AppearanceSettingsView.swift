@@ -18,6 +18,14 @@ struct AppearanceSettingsView: View {
                 #endif
             }
 
+            Section {
+                Toggle("Colour pages from artwork", isOn: $appearance.artworkColours)
+            } header: {
+                Text("Film and show pages")
+            } footer: {
+                Text("Tints each film and show page with colours taken from its artwork. Turn off for a plain dark page.")
+            }
+
             Section("Accent colour") {
                 ForEach(AccentChoice.allCases) { choice in
                     Button {

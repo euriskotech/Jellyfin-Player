@@ -182,6 +182,14 @@ struct LibraryService {
         return try await client.send(Paths.getEpisodes(seriesID: seriesID, parameters: parameters)).value.items ?? []
     }
 
+    /// Trailers and special features (behind the scenes, deleted scenes and so on) for a film or show.
+    func extras(for item: BaseItemDto) async -> [BaseItemDto] {
+        guard let id = item.id else { return [] }
+        let trailers = (try? await client.send(Paths.getLocalTrailers(itemID: id, userID: userID)).value) ?? []
+        let specials = (try? await client.send(Paths.getSpecialFeatures(itemID: id, userID: userID)).value) ?? []
+        return trailers + specials
+    }
+
     // MARK: Search
 
     func search(_ term: String, limit: Int = 60) async throws -> [BaseItemDto] {
