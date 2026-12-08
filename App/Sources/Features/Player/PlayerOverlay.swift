@@ -9,8 +9,8 @@ enum PlayerMetrics {
     static let icon: CGFloat = 40
     static let mainIcon: CGFloat = 52
     static let edge: CGFloat = 90
-    static let bar: CGFloat = 14
-    static let barScrubbing: CGFloat = 22
+    static let bar: CGFloat = 48
+    static let barScrubbing: CGFloat = 60
     static let preview: CGFloat = 400
     static let title: Font = .system(size: 44, weight: .bold)
     static let time: Font = .system(size: 32, weight: .semibold).monospacedDigit()
@@ -23,8 +23,8 @@ enum PlayerMetrics {
     static let icon: CGFloat = 24
     static let mainIcon: CGFloat = 36
     static let edge: CGFloat = 20
-    static let bar: CGFloat = 8
-    static let barScrubbing: CGFloat = 14
+    static let bar: CGFloat = 32
+    static let barScrubbing: CGFloat = 40
     static let preview: CGFloat = 220
     static let title: Font = .headline
     static let time: Font = .subheadline.weight(.semibold).monospacedDigit()
@@ -118,7 +118,17 @@ struct PlayerOverlay: View {
 
     private var bottomBar: some View {
         VStack(alignment: .leading, spacing: 18) {
+            #if os(tvOS)
+            if model.actionsActive {
+                // Press up from the buttons to land on the bar; click it to start scrubbing.
+                Button { model.beginScrub() } label: { Timeline(model: model) }
+                    .buttonStyle(TimelineButtonStyle())
+            } else {
+                Timeline(model: model)
+            }
+            #else
             Timeline(model: model)
+            #endif
             timesRow
             #if os(tvOS)
             if model.actionsActive {
@@ -181,6 +191,44 @@ private struct HintLabel: View {
 
 // MARK: Timeline
 
+#if os(tvOS)
+/// Outlines the bar when it has focus, with a reminder that clicking starts scrubbing.
+private struct TimelineButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TimelineButtonBody(configuration: configuration)
+    }
+}
+
+private struct TimelineButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        configuration.label
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24).fill(.white.opacity(isFocused ? 0.15 : 0))
+                    RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(isFocused ? 0.9 : 0), lineWidth: 4)
+                }
+            }
+            .overlay(alignment: .top) {
+                if isFocused {
+                    Label("Click to scrub", systemImage: "hand.tap")
+                        .font(PlayerMetrics.label)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .offset(y: -48)
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
+    }
+}
+#endif
+
 /// The progress bar. Grows while scrubbing and shows a preview frame above the scrub position.
 private struct Timeline: View {
     @Bindable var model: PlayerModel
@@ -223,9 +271,9 @@ private struct Timeline: View {
 
                 Circle()
                     .fill(.white)
-                    .frame(width: height * 2.2, height: height * 2.2)
+                    .frame(width: height + 16, height: height + 16)
                     .shadow(radius: 4)
-                    .offset(x: x - height * 1.1)
+                    .offset(x: x - (height + 16) / 2)
 
                 if model.isScrubbing {
                     ScrubPreview(model: model)
@@ -238,7 +286,7 @@ private struct Timeline: View {
             .gesture(drag(width: width))
             #endif
         }
-        .frame(height: PlayerMetrics.barScrubbing * 2.4)
+        .frame(height: PlayerMetrics.barScrubbing + 28)
         .animation(.easeOut(duration: 0.15), value: model.isScrubbing)
     }
 
@@ -399,8 +447,11 @@ private struct CenterTransport: View {
 }
 
 /// Taps on the video: single tap shows/hides the controls, double tap on either side skips.
+/// A sideways swipe anywhere on the video scrubs finely (a full-width swipe is about three minutes).
 private struct TouchSurface: View {
     let model: PlayerModel
+    @State private var swipeScrubbing: Bool?
+    @State private var lastX: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -411,8 +462,33 @@ private struct TouchSurface: View {
                     .onTapGesture { model.toggleControls() }
                 zone(side: 1)
             }
+            .gesture(swipe(width: geometry.size.width))
         }
         .ignoresSafeArea()
+    }
+
+    private func swipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                guard width > 0, model.duration > 0 else { return }
+                if swipeScrubbing == nil {
+                    let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.5
+                    swipeScrubbing = horizontal
+                    guard horizontal else { return }
+                    model.beginScrub()
+                    model.setScrubPrecision("Swipe scrubbing")
+                    lastX = value.location.x
+                    return
+                }
+                guard swipeScrubbing == true else { return }
+                let dx = value.location.x - lastX
+                lastX = value.location.x
+                model.moveScrub(by: Double(dx / width) * 180)
+            }
+            .onEnded { _ in
+                if swipeScrubbing == true { model.commitScrub() }
+                swipeScrubbing = nil
+            }
     }
 
     private func zone(side: Int) -> some View {

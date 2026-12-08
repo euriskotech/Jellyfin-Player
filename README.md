@@ -58,7 +58,7 @@ App/Resources               Asset catalog
   "default" flags and the system caption setting can't switch subtitles back on.
 - Player on Apple TV: click left/right to skip (lengths in Settings > Player), hold to scan, swipe across the
   touch surface to scrub (slow swipes are precise, fast ones cover minutes), click to play from the preview or
-  press Back to return. Swipe down for big Subtitles / Audio / Speed / Chapters / Restart buttons.
+  press Back to return. From the button row, press up to land on the scrub bar and click it to scrub. Swipe down for big Subtitles / Audio / Speed / Chapters / Restart buttons.
 - Scrub previews use Jellyfin's trickplay images (enable "Trickplay image extraction" on the library in
   Jellyfin 10.9+). Without them, files that play directly get frames straight from the video instead.
 - Picture-based subtitles (PGS, VobSub) are burned in by the server, since AVPlayer can't draw them.
