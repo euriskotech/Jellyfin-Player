@@ -27,8 +27,26 @@ struct PlaySection: View {
         return ticks / 600_000_000
     }
 
+    private var selectedSource: MediaSourceInfo? {
+        item.mediaSources?.first(where: { $0.id == mediaSourceID }) ?? item.mediaSources?.first
+    }
+
+    /// Running time of the chosen version, falling back to the item's.
+    private var runTimeSeconds: Double? {
+        guard let ticks = selectedSource?.runTimeTicks ?? item.runTimeTicks, ticks > 0 else { return nil }
+        return Double(ticks) / 10_000_000
+    }
+
+    private var audioLabel: String {
+        audioStreams.first { $0.index == selection.audioIndex }?.trackLabel ?? audioStreams.first?.trackLabel ?? "Default"
+    }
+
+    private var subtitleLabel: String {
+        subtitleStreams.first { $0.index == selection.subtitleIndex }?.trackLabel ?? "Off"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
                 if let minutes = resumeMinutes {
                     Button { play(fromBeginning: false) } label: {
@@ -46,33 +64,39 @@ struct PlaySection: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                if isStarting { ProgressView() }
+                if isStarting {
+                    ProgressView()
+                } else if let runTimeSeconds {
+                    RunningTime(total: runTimeSeconds, watched: resumeMinutes.map { Double($0 * 60) })
+                }
             }
             .disabled(isStarting)
 
-            if audioStreams.count > 1 || !subtitleStreams.isEmpty {
-                HStack(spacing: 16) {
-                    if audioStreams.count > 1 {
-                        Picker(selection: $selection.audioIndex) {
-                            ForEach(audioStreams, id: \.index) { stream in
-                                Text(stream.trackLabel).tag(stream.index)
+            if !audioStreams.isEmpty || !subtitleStreams.isEmpty {
+                HStack(alignment: .top, spacing: 14) {
+                    if !audioStreams.isEmpty {
+                        TrackMenu(title: "Audio", systemImage: "speaker.wave.2.fill", value: audioLabel) {
+                            Picker("Audio", selection: $selection.audioIndex) {
+                                ForEach(audioStreams, id: \.index) { stream in
+                                    Text(stream.trackLabel).tag(stream.index)
+                                }
                             }
-                        } label: {
-                            Label("Audio", systemImage: "speaker.wave.2")
+                            .pickerStyle(.inline)
                         }
+                        .disabled(audioStreams.count < 2)
                     }
                     if !subtitleStreams.isEmpty {
-                        Picker(selection: $selection.subtitleIndex) {
-                            Text("Off").tag(Int?.none)
-                            ForEach(subtitleStreams, id: \.index) { stream in
-                                Text(stream.trackLabel).tag(stream.index)
+                        TrackMenu(title: "Subtitles", systemImage: "captions.bubble.fill", value: subtitleLabel) {
+                            Picker("Subtitles", selection: $selection.subtitleIndex) {
+                                Text("Off").tag(Int?.none)
+                                ForEach(subtitleStreams, id: \.index) { stream in
+                                    Text(stream.trackLabel).tag(stream.index)
+                                }
                             }
-                        } label: {
-                            Label("Subtitles", systemImage: "captions.bubble")
+                            .pickerStyle(.inline)
                         }
                     }
                 }
-                .pickerStyle(.menu)
             }
 
             if let errorMessage {
@@ -81,6 +105,7 @@ struct PlaySection: View {
         }
         .onAppear(perform: applyDefaults)
         .onChange(of: streams.compactMap(\.index)) { applyDefaults() }
+        .onChange(of: mediaSourceID) { applyDefaults() }
     }
 
     /// Picks tracks from the user's defaults every time the page loads, so nothing carries over by accident.
@@ -119,5 +144,75 @@ struct PlaySection: View {
 
     private static func format(minutes: Int) -> String {
         minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+    }
+}
+
+/// "2h 24m · Ends at 1:34 am" beside the play button, or the time left when resuming.
+private struct RunningTime: View {
+    let total: Double
+    var watched: Double?
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let remaining = max(total - (watched ?? 0), 0)
+            let length = Self.format(seconds: watched == nil ? total : remaining) + (watched == nil ? "" : " left")
+            let ends = context.date.addingTimeInterval(remaining).formatted(date: .omitted, time: .shortened)
+            Text("\(length) · Ends at \(ends)")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+
+    private static func format(seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+    }
+}
+
+/// A clearly labelled box for the audio or subtitle choice, opening a menu of tracks.
+private struct TrackMenu<Content: View>: View {
+    let title: String
+    let systemImage: String
+    let value: String
+    @ViewBuilder var content: () -> Content
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title.uppercased())
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Text(value)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                if isEnabled {
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            #if os(iOS)
+            .frame(maxWidth: 300, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.22), lineWidth: 1))
+            #endif
+        }
+        #if os(iOS)
+        .buttonStyle(.plain)
+        #endif
     }
 }

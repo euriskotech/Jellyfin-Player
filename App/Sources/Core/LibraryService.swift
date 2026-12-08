@@ -190,6 +190,35 @@ struct LibraryService {
         return trailers + specials
     }
 
+    /// Films and shows a person is in. Shows they only guest in come from their episodes.
+    func filmography(personID: String) async throws -> (films: [BaseItemDto], shows: [BaseItemDto]) {
+        var parameters = Paths.GetItemsParameters(userID: userID)
+        parameters.personIDs = [personID]
+        parameters.isRecursive = true
+        parameters.includeItemTypes = [.movie, .series, .episode]
+        parameters.sortBy = [.productionYear, .sortName]
+        parameters.sortOrder = [.descending, .ascending]
+        parameters.fields = Self.listFields
+        parameters.enableUserData = true
+        let items = try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
+
+        let films = items.filter { $0.type == .movie }
+        var shows = items.filter { $0.type == .series }
+        var seen = Set(shows.compactMap(\.id))
+        for episode in items where episode.type == .episode {
+            guard let seriesID = episode.seriesID, !seen.contains(seriesID) else { continue }
+            seen.insert(seriesID)
+            var show = BaseItemDto()
+            show.id = seriesID
+            show.name = episode.seriesName
+            show.type = .series
+            show.seriesID = seriesID
+            show.seriesPrimaryImageTag = episode.seriesPrimaryImageTag
+            shows.append(show)
+        }
+        return (films, shows)
+    }
+
     // MARK: Search
 
     func search(_ term: String, limit: Int = 60) async throws -> [BaseItemDto] {
