@@ -48,9 +48,7 @@ struct ItemDetailView: View {
                 if !extras.isEmpty {
                     DetailSection(title: "Extras") { ExtrasRow(extras: extras) }
                 }
-                if let people = item.people, !people.isEmpty {
-                    DetailSection(title: "Cast & Crew") { CastRow(people: people) }
-                }
+                PeopleSections(people: item.people ?? [])
             }
             .padding(.bottom, 60)
         }

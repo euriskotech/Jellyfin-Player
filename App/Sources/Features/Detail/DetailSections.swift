@@ -230,36 +230,65 @@ private struct ExtraCard: View {
 
 // MARK: Cast and crew
 
-/// Actors first, in billing order, then directors, writers and the rest of the crew.
-struct CastRow: View {
+/// A "Cast" row in billing order, then a "Crew" row starting with the director.
+struct PeopleSections: View {
     let people: [BaseItemPerson]
 
-    private var ordered: [BaseItemPerson] {
+    private var cast: [BaseItemPerson] { people.filter(\.isCast) }
+
+    /// Crew ordered director, writer, producer, then everyone else; someone with several jobs appears once.
+    private var crew: [BaseItemPerson] {
         let rank = { (person: BaseItemPerson) -> Int in
             switch person.kindKey {
-            case "actor", "gueststar": 0
-            case "director": 1
-            case "writer": 2
-            case "producer": 3
+            case "director": 0
+            case "writer": 1
+            case "producer": 2
+            case "composer": 3
             default: 4
             }
         }
-        return people.enumerated()
+        let sorted = people.enumerated()
+            .filter { !$0.element.isCast }
             .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
             .map(\.element)
+        var merged: [BaseItemPerson] = []
+        for person in sorted {
+            if let id = person.id, let index = merged.firstIndex(where: { $0.id == id }) {
+                let existing = merged[index].roleText ?? ""
+                if let job = person.roleText, !existing.contains(job) {
+                    merged[index].role = existing.isEmpty ? job : "\(existing), \(job)"
+                }
+            } else {
+                var copy = person
+                copy.role = person.roleText
+                merged.append(copy)
+            }
+        }
+        return merged
     }
+
+    var body: some View {
+        if !cast.isEmpty {
+            DetailSection(title: "Cast") { PeopleRow(people: cast) }
+        }
+        if !crew.isEmpty {
+            DetailSection(title: "Crew") { PeopleRow(people: crew) }
+        }
+    }
+}
+
+private struct PeopleRow: View {
+    let people: [BaseItemPerson]
 
     var body: some View {
         DetailRow {
             LazyHStack(alignment: .top, spacing: CardMetrics.rowSpacing) {
-                ForEach(Array(ordered.enumerated()), id: \.offset) { _, person in
-                    #if os(tvOS)
-                    // Focusable so the row can be scrolled with the remote.
-                    Button {} label: { PersonCard(person: person) }
-                        .buttonStyle(.borderless)
-                    #else
-                    PersonCard(person: person)
-                    #endif
+                ForEach(Array(people.enumerated()), id: \.offset) { _, person in
+                    NavigationLink(value: person.navigationStub) {
+                        PersonCard(person: person)
+                    }
+                    .cardButtonStyle()
+                    .disabled(person.id == nil)
                 }
             }
         }
@@ -278,23 +307,11 @@ private struct PersonCard: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Group {
-                if let url = library.client.imageURL(itemID: person.id, type: .primary, tag: person.primaryImageTag, maxWidth: 300) {
-                    RemoteImage(url: url)
-                } else {
-                    ZStack {
-                        Color.white.opacity(0.12)
-                        Image(systemName: "person.fill")
-                            .font(.system(size: size * 0.4))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(Circle())
+            PersonPhoto(url: library.client.imageURL(itemID: person.id, type: .primary, tag: person.primaryImageTag, maxWidth: 300), size: size)
 
             Text(person.name ?? "")
                 .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
                 .lineLimit(2)
             if let role = person.roleText {
                 Text(role)
@@ -305,6 +322,30 @@ private struct PersonCard: View {
         }
         .multilineTextAlignment(.center)
         .frame(width: size + 20)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Round headshot, or a silhouette when there's no photo.
+struct PersonPhoto: View {
+    let url: URL?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let url {
+                RemoteImage(url: url)
+            } else {
+                ZStack {
+                    Color.white.opacity(0.12)
+                    Image(systemName: "person.fill")
+                        .font(.system(size: size * 0.4))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
     }
 }
 
@@ -314,17 +355,27 @@ private extension BaseItemPerson {
         type.map { String(describing: $0).lowercased() } ?? ""
     }
 
+    var isCast: Bool {
+        ["actor", "gueststar", ""].contains(kindKey)
+    }
+
     /// The character for actors, otherwise the job.
     var roleText: String? {
-        switch kindKey {
-        case "actor", "gueststar":
-            return role.flatMap { $0.isEmpty ? nil : $0 }
-        case "":
-            return role
-        default:
-            if let role, !role.isEmpty, role.lowercased() != kindKey { return role }
-            let kind = String(describing: type.map { String(describing: $0) } ?? "")
-            return kind.prefix(1).uppercased() + kind.dropFirst()
+        if isCast { return role.flatMap { $0.isEmpty ? nil : $0 } }
+        if let role, !role.isEmpty, role.lowercased() != kindKey { return role }
+        let kind = type.map { String(describing: $0) } ?? ""
+        return kind.prefix(1).uppercased() + kind.dropFirst()
+    }
+
+    /// Enough of the person to open their page and show their photo straight away.
+    var navigationStub: BaseItemDto {
+        var item = BaseItemDto()
+        item.id = id
+        item.name = name
+        item.type = .person
+        if let primaryImageTag {
+            item.imageTags = [ImageType.primary.rawValue: primaryImageTag]
         }
+        return item
     }
 }

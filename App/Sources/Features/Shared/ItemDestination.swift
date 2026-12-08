@@ -13,6 +13,8 @@ struct ItemDestination: View {
             CollectionDetailView(collection: item)
         case .series, .season:
             SeriesDetailView(item: item)
+        case .person:
+            PersonDetailView(person: item)
         default:
             ItemDetailView(item: item)
         }
