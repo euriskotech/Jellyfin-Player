@@ -38,7 +38,7 @@ struct SeriesDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DetailMetrics.sectionSpacing) {
-                DetailHero(item: series) { EmptyView() }
+                DetailHero(item: series) { StreamingAvailabilityRow(item: series) }
 
                 VStack(alignment: .leading, spacing: 16) {
                     if !seasonOptions.isEmpty {

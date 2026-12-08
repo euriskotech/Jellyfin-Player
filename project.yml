@@ -6,6 +6,10 @@ options:
     iOS: "17.0"
     tvOS: "17.0"
 
+configFiles:
+  Debug: Config/App.xcconfig
+  Release: Config/App.xcconfig
+
 settings:
   base:
     SWIFT_VERSION: "5.10"
@@ -49,6 +53,11 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Used to connect to your Jellyfin server on your home network.
+        # Optional TMDB key from Config/Secrets.xcconfig, for Netflix availability.
+        TMDBAPIKey: $(TMDB_API_KEY)
+        # Lets the app hand off to the Netflix app.
+        LSApplicationQueriesSchemes:
+          - nflx
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -86,3 +95,8 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Used to connect to your Jellyfin server on your home network.
+        # Optional TMDB key from Config/Secrets.xcconfig, for Netflix availability.
+        TMDBAPIKey: $(TMDB_API_KEY)
+        # Lets the app hand off to the Netflix app.
+        LSApplicationQueriesSchemes:
+          - nflx

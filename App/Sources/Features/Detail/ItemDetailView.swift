@@ -37,6 +37,10 @@ struct ItemDetailView: View {
                         }
                         PlaySection(item: item, mediaSourceID: selectedSourceID, onPlaybackFinished: refresh)
 
+                        if item.type == .movie {
+                            StreamingAvailabilityRow(item: item)
+                        }
+
                         if item.type == .episode, item.seriesID != nil {
                             NavigationLink(value: seriesStub) {
                                 Label("Go to \(item.seriesName ?? "show")", systemImage: "tv")

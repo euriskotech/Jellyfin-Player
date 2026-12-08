@@ -71,6 +71,8 @@ enum HomeSection: Hashable, Identifiable {
     case nextUp
     case favourites
     case recentlyAdded(libraryID: String)
+    /// Popular on Netflix and not in the Jellyfin library.
+    case notInLibraryOnNetflix
 
     var id: String {
         switch self {
@@ -79,6 +81,7 @@ enum HomeSection: Hashable, Identifiable {
         case .nextUp: "next-up"
         case .favourites: "favourites"
         case let .recentlyAdded(libraryID): "latest:\(libraryID)"
+        case .notInLibraryOnNetflix: "netflix-not-in-library"
         }
     }
 
@@ -88,6 +91,7 @@ enum HomeSection: Hashable, Identifiable {
         case "continue-watching": self = .continueWatching
         case "next-up": self = .nextUp
         case "favourites": self = .favourites
+        case "netflix-not-in-library": self = .notInLibraryOnNetflix
         default:
             guard id.hasPrefix("latest:") else { return nil }
             self = .recentlyAdded(libraryID: String(id.dropFirst("latest:".count)))

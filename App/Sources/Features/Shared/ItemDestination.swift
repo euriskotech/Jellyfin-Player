@@ -27,5 +27,8 @@ extension View {
         navigationDestination(for: BaseItemDto.self) { item in
             ItemDestination(item: item)
         }
+        .navigationDestination(for: TMDBTitle.self) { title in
+            StreamingTitleView(title: title)
+        }
     }
 }
