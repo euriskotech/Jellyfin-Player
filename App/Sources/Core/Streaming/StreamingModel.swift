@@ -95,15 +95,34 @@ final class StreamingModel {
 
     // MARK: Browsing
 
-    func discover(_ service: StreamingService, kind: TMDBTitle.Kind, sort: StreamingSort, page: Int) async throws -> TMDBClient.Page {
+    func discover(
+        _ service: StreamingService,
+        kind: TMDBTitle.Kind,
+        sort: StreamingSort,
+        genreID: Int? = nil,
+        period: ReleasePeriod = .any,
+        page: Int
+    ) async throws -> TMDBClient.Page {
         guard let client else { throw TMDBError.noKey }
         return try await client.discover(
             kind: kind,
             providers: service.discoverProviders,
             region: settings.region,
             sort: sort,
+            genreID: genreID,
+            period: period,
             page: page
         )
+    }
+
+    @ObservationIgnored private var genreCache: [TMDBTitle.Kind: [TMDBGenre]] = [:]
+
+    /// Film or TV genres, fetched once.
+    func genres(kind: TMDBTitle.Kind) async -> [TMDBGenre] {
+        if let cached = genreCache[kind] { return cached }
+        guard let client, let genres = try? await client.genres(kind: kind) else { return [] }
+        genreCache[kind] = genres
+        return genres
     }
 
     /// Films and shows a person is known for, grouped by the services they're on.

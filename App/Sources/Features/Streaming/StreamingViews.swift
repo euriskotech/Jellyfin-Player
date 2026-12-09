@@ -438,6 +438,20 @@ struct StreamingCatalogueGrid: View {
     @State private var error: String?
     @AppStorage("streaming-sort") private var sort: StreamingSort = .popular
     @AppStorage("streaming-hide-owned") private var hideOwned = false
+    @AppStorage("streaming-period") private var period: ReleasePeriod = .any
+    /// 0 means all genres. Film and TV genres differ, so each kind remembers its own.
+    @AppStorage private var genreID: Int
+    @State private var genres: [TMDBGenre] = []
+
+    init(service: StreamingService, kind: TMDBTitle.Kind) {
+        self.service = service
+        self.kind = kind
+        _genreID = AppStorage(wrappedValue: 0, "streaming-genre-\(kind.rawValue)")
+    }
+
+    private var genreTitle: String {
+        genres.first { $0.id == genreID }?.name ?? "All Genres"
+    }
 
     private var shown: [TMDBTitle] {
         hideOwned ? titles.filter { !library.isOwned($0) } : titles
@@ -470,8 +484,9 @@ struct StreamingCatalogueGrid: View {
                 JustWatchCredit().padding(.bottom)
             }
         }
-        .task(id: "\(sort.rawValue)|\(library.streaming.settings.region)") { await reload() }
+        .task(id: "\(sort.rawValue)|\(genreID)|\(period.rawValue)|\(library.streaming.settings.region)") { await reload() }
         .task {
+            genres = await library.streaming.genres(kind: kind)
             await library.loadTMDBIndex(kind)
             await library.streaming.matchAppleLibrary()
         }
@@ -482,6 +497,13 @@ struct StreamingCatalogueGrid: View {
     }
 
     private var controls: some View {
+        ScrollView(.horizontal, showsIndicators: false) { controlButtons }
+        #if os(tvOS)
+            .scrollClipDisabled()
+        #endif
+    }
+
+    private var controlButtons: some View {
         HStack(spacing: 20) {
             Menu {
                 Picker("Sort by", selection: $sort) {
@@ -489,6 +511,21 @@ struct StreamingCatalogueGrid: View {
                 }
             } label: {
                 Label(sort.title, systemImage: "arrow.up.arrow.down")
+            }
+            Menu {
+                Picker("Genre", selection: $genreID) {
+                    Text("All Genres").tag(0)
+                    ForEach(genres) { Text($0.name).tag($0.id) }
+                }
+            } label: {
+                Label(genreTitle, systemImage: "theatermasks")
+            }
+            Menu {
+                Picker("Released", selection: $period) {
+                    ForEach(ReleasePeriod.allCases) { Text($0.title).tag($0) }
+                }
+            } label: {
+                Label(period.title, systemImage: "calendar")
             }
             Toggle(isOn: $hideOwned) {
                 Text("Hide ones I have")
@@ -521,7 +558,14 @@ struct StreamingCatalogueGrid: View {
         error = nil
         defer { isLoading = false }
         do {
-            let result = try await library.streaming.discover(service, kind: kind, sort: sort, page: page + 1)
+            let result = try await library.streaming.discover(
+                service,
+                kind: kind,
+                sort: sort,
+                genreID: genreID == 0 ? nil : genreID,
+                period: period,
+                page: page + 1
+            )
             let known = Set(titles.map(\.id))
             titles.append(contentsOf: result.titles.filter { !known.contains($0.id) })
             page = result.page
