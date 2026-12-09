@@ -116,6 +116,46 @@ struct AppleOwnedLogo: View {
     }
 }
 
+/// "3D" in red and cyan on a dark tile, in the corner of 3D films, styled like the Jellyfin and Apple logos.
+struct ThreeDLogo: View {
+    var size: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            .fill(LinearGradient(
+                colors: [Color(white: 0.2), Color(white: 0.05)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ))
+            .overlay {
+                ZStack {
+                    label.foregroundStyle(Color(red: 1, green: 0.2, blue: 0.25)).offset(x: -size * 0.04)
+                    label.foregroundStyle(Color(red: 0.1, green: 0.9, blue: 1)).offset(x: size * 0.04)
+                    label.foregroundStyle(.white)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .strokeBorder(.white.opacity(0.25), lineWidth: max(size * 0.03, 0.5))
+            )
+            .frame(width: size, height: size)
+            .accessibilityLabel("3D")
+    }
+
+    private var label: some View {
+        Text("3D").font(.system(size: size * 0.46, weight: .black, design: .rounded))
+    }
+}
+
+/// The 3D logo placed in a poster's corner.
+struct ThreeDBadge: View {
+    var body: some View {
+        ThreeDLogo(size: LogoMetrics.small * 1.15)
+            .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+            .padding(6)
+    }
+}
+
 /// Jellyfin logo in the corner of streaming titles you already have in Jellyfin.
 struct InLibraryBadge: View {
     var body: some View {

@@ -73,6 +73,9 @@ struct PosterCard: View {
                 .overlay(alignment: .topTrailing) {
                     if item.isPlayed { WatchedBadge() }
                 }
+                .overlay(alignment: .topLeading) {
+                    if item.is3D { ThreeDBadge() }
+                }
                 .overlay(alignment: .bottom) {
                     if let progress = item.progress, !item.isPlayed { ProgressBar(value: progress) }
                 }
@@ -107,6 +110,9 @@ struct LandscapeCard: View {
                 .frame(width: size, height: size * 9 / 16)
                 .overlay(alignment: .topTrailing) {
                     if item.isPlayed { WatchedBadge() }
+                }
+                .overlay(alignment: .topLeading) {
+                    if item.is3D { ThreeDBadge() }
                 }
                 .overlay(alignment: .bottom) {
                     if let progress = item.progress, !item.isPlayed { ProgressBar(value: progress) }
