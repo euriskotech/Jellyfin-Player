@@ -9,6 +9,8 @@ struct LibraryView: View {
 
     @State private var items: [BaseItemDto] = []
     @State private var total = 0
+    /// How many titles the library holds with no filters, for the "12 of 340" count.
+    @State private var unfilteredTotal: Int?
     @State private var sort: LibraryService.Sort = .name
     @State private var filter = LibraryService.Filter()
     @State private var genres: [String] = []
@@ -136,6 +138,7 @@ struct LibraryView: View {
 
     private var jellyfinGrid: some View {
         VStack(spacing: 0) {
+            countLabel
             filterBar
             LoadState(
                 isLoading: isLoading,
@@ -151,6 +154,20 @@ struct LibraryView: View {
                 }
                 .pageScrolling(pageScroller)
             }
+        }
+    }
+
+    /// "340 films in Jellyfin", or "12 of 340" once filters narrow it, like the Owned on Apple tab.
+    @ViewBuilder private var countLabel: some View {
+        if unfilteredTotal != nil {
+            let noun = libraryItem.collectionType == .movies ? "films"
+                : libraryItem.collectionType == .tvshows ? "shows" : "items"
+            let all = unfilteredTotal ?? total
+            Text(total == all ? "\(all) \(noun) in Jellyfin" : "\(total) of \(all) \(noun) in Jellyfin")
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.top, 8)
         }
     }
 
@@ -188,8 +205,8 @@ struct LibraryView: View {
     }
 
     private func reload() async {
+        // Keep the old total until the new page arrives, so the count doesn't flash to zero.
         items = []
-        total = 0
         await loadPage()
     }
 
@@ -210,6 +227,7 @@ struct LibraryView: View {
             let page = try await library.service.items(in: libraryItem, sort: sort, filter: filter, startIndex: items.count, limit: pageSize)
             items.append(contentsOf: page.items)
             total = page.total
+            if filter == LibraryService.Filter() { unfilteredTotal = page.total }
         } catch {
             self.error = "Couldn't load \(libraryItem.name ?? "this library"). \(error.localizedDescription)"
         }

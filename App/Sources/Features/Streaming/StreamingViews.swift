@@ -193,6 +193,9 @@ struct LibrarySourceSwitch: View {
     /// Inset at each end; zero when it sits in a row beside the page title.
     var horizontalPadding: CGFloat = 16
 
+    /// Room at each end of the row for the first and last logo's selection ring.
+    private var contentInset: CGFloat { max(horizontalPadding, 8) }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: LogoMetrics.picker * 0.35) {
@@ -225,9 +228,12 @@ struct LibrarySourceSwitch: View {
                     .buttonStyle(LogoButtonStyle(isSelected: selection == .service(service), cornerRadius: LogoMetrics.picker * 0.22))
                 }
             }
-            .padding(.horizontal, horizontalPadding)
+            .padding(.horizontal, contentInset)
             .padding(.vertical, 12)
         }
+        // The selection ring sits 5pt outside each logo, so the row always keeps room for it inside the
+        // scroll view; a negative pad gives that room back so the logos stay where the layout puts them.
+        .padding(.horizontal, horizontalPadding - contentInset)
         #if os(tvOS)
         .scrollClipDisabled()
         #endif
