@@ -66,6 +66,8 @@ enum CardSize: String, CaseIterable, Identifiable {
 
 /// A row on the home screen. Recently Added rows are one per library.
 enum HomeSection: Hashable, Identifiable {
+    /// A big carousel of random films and shows from Jellyfin and owned on Apple.
+    case randomPicks
     case libraries
     case continueWatching
     case nextUp
@@ -76,6 +78,7 @@ enum HomeSection: Hashable, Identifiable {
 
     var id: String {
         switch self {
+        case .randomPicks: "random-picks"
         case .libraries: "libraries"
         case .continueWatching: "continue-watching"
         case .nextUp: "next-up"
@@ -87,6 +90,7 @@ enum HomeSection: Hashable, Identifiable {
 
     init?(id: String) {
         switch id {
+        case "random-picks": self = .randomPicks
         case "libraries": self = .libraries
         case "continue-watching": self = .continueWatching
         case "next-up": self = .nextUp
@@ -102,7 +106,7 @@ enum HomeSection: Hashable, Identifiable {
         }
     }
 
-    static let fixed: [HomeSection] = [.continueWatching, .nextUp, .libraries, .favourites]
+    static let fixed: [HomeSection] = [.randomPicks, .continueWatching, .nextUp, .libraries, .favourites]
 }
 
 /// Per-user look and home screen layout, stored on this device.
@@ -151,11 +155,14 @@ final class AppearanceSettings {
     }
 
     /// Every available row in the user's order, shown or not.
+    /// Random Picks goes at the top for someone who already arranged their rows before it existed.
     func orderedSections(available: [HomeSection]) -> [HomeSection] {
         let byID = Dictionary(available.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let saved = sectionOrder.compactMap { byID[$0] }
         let savedIDs = Set(saved.map(\.id))
-        return saved + available.filter { !savedIDs.contains($0.id) }
+        let new = available.filter { !savedIDs.contains($0.id) }
+        let top = new.filter { $0 == .randomPicks }
+        return top + saved + new.filter { $0 != .randomPicks }
     }
 
     /// The rows to draw on the home screen, in order.

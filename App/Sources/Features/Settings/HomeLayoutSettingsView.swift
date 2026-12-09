@@ -61,6 +61,7 @@ struct HomeLayoutSettingsView: View {
 
     private func title(for section: HomeSection) -> String {
         switch section {
+        case .randomPicks: "Random Picks"
         case .libraries: "Libraries"
         case .continueWatching: "Continue Watching"
         case .nextUp: "Next Up"
