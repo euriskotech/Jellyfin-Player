@@ -1,8 +1,8 @@
 import Foundation
 
 /// A film or show as TMDB describes it, used for titles that may not be in the Jellyfin library.
-struct TMDBTitle: Identifiable, Hashable {
-    enum Kind: String, Hashable {
+struct TMDBTitle: Identifiable, Hashable, Codable {
+    enum Kind: String, Hashable, Codable {
         case movie, tv
     }
 
@@ -110,6 +110,46 @@ enum StreamingSort: String, CaseIterable, Identifiable {
     }
 }
 
+/// When a film came out (or a show first aired), for filtering a catalogue.
+enum ReleasePeriod: String, CaseIterable, Identifiable {
+    case any, thisYear, lastTwoYears, lastFiveYears, twenty10s, twenty00s, nineties, older
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .any: "Any Year"
+        case .thisYear: "This Year"
+        case .lastTwoYears: "Last 2 Years"
+        case .lastFiveYears: "Last 5 Years"
+        case .twenty10s: "2010s"
+        case .twenty00s: "2000s"
+        case .nineties: "1990s"
+        case .older: "Before 1990"
+        }
+    }
+
+    /// First and last year, either open-ended.
+    func years(now: Date = Date()) -> (from: Int?, to: Int?) {
+        let year = Calendar.current.component(.year, from: now)
+        switch self {
+        case .any: return (nil, nil)
+        case .thisYear: return (year, nil)
+        case .lastTwoYears: return (year - 1, nil)
+        case .lastFiveYears: return (year - 4, nil)
+        case .twenty10s: return (2010, 2019)
+        case .twenty00s: return (2000, 2009)
+        case .nineties: return (1990, 1999)
+        case .older: return (nil, 1989)
+        }
+    }
+}
+
+struct TMDBGenre: Identifiable, Hashable, Decodable {
+    let id: Int
+    let name: String
+}
+
 enum TMDBError: LocalizedError {
     case noKey
     case badKey
@@ -183,7 +223,15 @@ struct TMDBClient: Sendable {
         let totalPages: Int
     }
 
-    func discover(kind: TMDBTitle.Kind, providers: String, region: String, sort: StreamingSort, page: Int) async throws -> Page {
+    func discover(
+        kind: TMDBTitle.Kind,
+        providers: String,
+        region: String,
+        sort: StreamingSort,
+        genreID: Int? = nil,
+        period: ReleasePeriod = .any,
+        page: Int
+    ) async throws -> Page {
         var query = [
             "with_watch_providers": providers,
             "watch_region": region,
@@ -192,15 +240,28 @@ struct TMDBClient: Sendable {
             "include_adult": "false",
             "page": String(page),
         ]
+        let dateField = kind == .movie ? "primary_release_date" : "first_air_date"
+        let today = Date().formatted(.iso8601.year().month().day())
         switch sort {
         case .topRated:
             query["vote_count.gte"] = kind == .movie ? "300" : "150"
         case .newest:
             // Leave out titles announced for the future that have no date yet.
-            let today = Date().formatted(.iso8601.year().month().day())
-            query[kind == .movie ? "primary_release_date.lte" : "first_air_date.lte"] = today
+            query["\(dateField).lte"] = today
         case .popular:
             break
+        }
+        if let genreID {
+            query["with_genres"] = String(genreID)
+        }
+        let years = period.years()
+        if let from = years.from {
+            query["\(dateField).gte"] = "\(from)-01-01"
+            // Recent periods stop at today, so unreleased titles don't crowd the top.
+            if years.to == nil { query["\(dateField).lte"] = today }
+        }
+        if let to = years.to {
+            query["\(dateField).lte"] = "\(to)-12-31"
         }
         let response: RawPage = try await get("/discover/\(kind.rawValue)", query: query)
         return Page(
@@ -208,6 +269,13 @@ struct TMDBClient: Sendable {
             page: response.page,
             totalPages: min(response.totalPages, 500)
         )
+    }
+
+    /// Genres for films or shows, in the request language.
+    func genres(kind: TMDBTitle.Kind) async throws -> [TMDBGenre] {
+        struct Response: Decodable { let genres: [TMDBGenre] }
+        let response: Response = try await get("/genre/\(kind.rawValue)/list")
+        return response.genres.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: Lookups
@@ -277,6 +345,56 @@ struct TMDBClient: Sendable {
             if seen.insert(title.id).inserted { titles.append(title) }
         }
         return titles.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
+    }
+
+    /// Films matching a title, best match first.
+    func searchMovies(_ query: String, year: Int? = nil) async throws -> [TMDBTitle] {
+        var parameters = ["query": query, "include_adult": "false"]
+        if let year { parameters["year"] = String(year) }
+        let response: RawPage = try await get("/search/movie", query: parameters)
+        return response.results.compactMap { $0.title(kind: .movie) }
+    }
+
+    /// Films and shows matching a search, best match first (people and others left out).
+    func searchMulti(_ query: String) async throws -> [TMDBTitle] {
+        struct Result: Decodable {
+            let id: Int
+            let mediaType: String?
+            let title: String?
+            let name: String?
+            let overview: String?
+            let posterPath: String?
+            let backdropPath: String?
+            let releaseDate: String?
+            let firstAirDate: String?
+            let voteAverage: Double?
+            let popularity: Double?
+        }
+        struct Response: Decodable { let results: [Result] }
+        let response: Response = try await get("/search/multi", query: ["query": query, "include_adult": "false"])
+        return response.results.compactMap { result in
+            guard let kind = result.mediaType.flatMap(TMDBTitle.Kind.init(rawValue:)),
+                  let name = result.title ?? result.name
+            else { return nil }
+            return TMDBTitle(
+                kind: kind,
+                tmdbID: result.id,
+                title: name,
+                overview: result.overview,
+                posterPath: result.posterPath,
+                backdropPath: result.backdropPath,
+                date: (result.releaseDate ?? result.firstAirDate).flatMap { $0.isEmpty ? nil : $0 },
+                rating: result.voteAverage,
+                popularity: result.popularity
+            )
+        }
+    }
+
+    /// A film's running time in minutes.
+    func movieRuntime(id: Int) async throws -> Int? {
+        struct Details: Decodable { let runtime: Int? }
+        let details: Details = try await get("/movie/\(id)")
+        return details.runtime
     }
 
     /// Checks the key with a cheap request.

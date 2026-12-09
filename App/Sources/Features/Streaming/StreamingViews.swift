@@ -90,6 +90,32 @@ private struct LogoButtonLabel: View {
     }
 }
 
+/// Films you own on Apple: the Apple logo on gold, so it can't be mistaken for Apple TV+ (black).
+struct AppleOwnedLogo: View {
+    var size: CGFloat
+
+    static let gold = LinearGradient(
+        colors: [Color(red: 0.96, green: 0.80, blue: 0.42), Color(red: 0.74, green: 0.53, blue: 0.16)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            .fill(Self.gold)
+            .overlay {
+                Image(systemName: "applelogo")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.25), radius: size * 0.03)
+                    .padding(size * 0.22)
+            }
+            .frame(width: size, height: size)
+            .accessibilityLabel("Owned on Apple")
+    }
+}
+
 /// Jellyfin logo in the corner of streaming titles you already have in Jellyfin.
 struct InLibraryBadge: View {
     var body: some View {
@@ -114,12 +140,15 @@ struct JustWatchCredit: View {
 /// What a Movies or TV Shows library is showing: your Jellyfin files, or a streaming service's catalogue.
 enum LibrarySource: Hashable {
     case jellyfin
+    /// Films bought on Apple, played in the Apple TV app.
+    case appleOwned
     case service(StreamingService)
 }
 
 /// Jellyfin plus a logo for each streaming service, at the top of Movies and TV Shows.
 struct LibrarySourceSwitch: View {
     let services: [StreamingService]
+    var showAppleOwned = false
     @Binding var selection: LibrarySource
 
     var body: some View {
@@ -131,6 +160,19 @@ struct LibrarySourceSwitch: View {
                     JellyfinLogo(size: LogoMetrics.picker)
                 }
                 .buttonStyle(LogoButtonStyle(isSelected: selection == .jellyfin, cornerRadius: LogoMetrics.picker * 0.22))
+
+                if showAppleOwned {
+                    Button {
+                        selection = .appleOwned
+                    } label: {
+                        AppleOwnedLogo(size: LogoMetrics.picker)
+                    }
+                    .buttonStyle(LogoButtonStyle(isSelected: selection == .appleOwned, cornerRadius: LogoMetrics.picker * 0.22))
+                }
+
+                if !services.isEmpty {
+                    Divider().frame(height: LogoMetrics.picker * 0.6)
+                }
 
                 ForEach(services) { service in
                     Button {
@@ -161,6 +203,8 @@ struct OpenInServiceButton: View {
     let tmdbID: Int
     let title: String
     var size: CGFloat = LogoMetrics.button
+    /// Shows the gold "owned on Apple" logo; the film opens in the Apple TV app like Apple TV+ titles do.
+    var ownedOnApple = false
 
     @State private var isOpening = false
     @State private var showFailure = false
@@ -169,7 +213,13 @@ struct OpenInServiceButton: View {
         Button {
             Task { await open() }
         } label: {
-            ServiceLogo(service: service, size: size)
+            Group {
+                if ownedOnApple {
+                    AppleOwnedLogo(size: size)
+                } else {
+                    ServiceLogo(service: service, size: size)
+                }
+            }
                 .overlay {
                     if isOpening {
                         ProgressView().tint(.white)
@@ -178,13 +228,15 @@ struct OpenInServiceButton: View {
         }
         .buttonStyle(LogoButtonStyle(cornerRadius: size * 0.22))
         .disabled(isOpening)
-        .accessibilityLabel("Open in \(service.name)")
-        .alert("Couldn't open \(service.name)", isPresented: $showFailure) {
+        .accessibilityLabel(ownedOnApple ? "Play your copy in the Apple TV app" : "Open in \(service.name)")
+        .alert("Couldn't open \(appName)", isPresented: $showFailure) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(service.name) doesn't seem to be installed on this device.")
+            Text("\(appName) doesn't seem to be installed on this device.")
         }
     }
+
+    private var appName: String { ownedOnApple ? "the Apple TV app" : service.name }
 
     private func open() async {
         isOpening = true
@@ -207,12 +259,13 @@ struct OpenInServiceButton: View {
 /// "Available on": the Jellyfin logo (it's in your library), then a logo button for each service the title is on.
 struct WatchOnRow: View {
     let services: [StreamingService]
+    var ownedOnApple = false
     let kind: TMDBTitle.Kind
     let tmdbID: Int
     let title: String
 
     var body: some View {
-        if !services.isEmpty {
+        if !services.isEmpty || ownedOnApple {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Available on")
                     .font(.caption.weight(.semibold))
@@ -221,6 +274,9 @@ struct WatchOnRow: View {
                     HStack(spacing: LogoMetrics.button * 0.3) {
                         JellyfinLogo(size: LogoMetrics.button)
                             .accessibilityLabel("In your Jellyfin library")
+                        if ownedOnApple {
+                            OpenInServiceButton(service: .appleTV, kind: kind, tmdbID: tmdbID, title: title, ownedOnApple: true)
+                        }
                         ForEach(services) { service in
                             OpenInServiceButton(service: service, kind: kind, tmdbID: tmdbID, title: title)
                         }
@@ -241,12 +297,12 @@ struct StreamingAvailabilityRow: View {
     @Environment(LibraryModel.self) private var library
     let item: BaseItemDto
 
-    @State private var match: (kind: TMDBTitle.Kind, tmdbID: Int, services: [StreamingService])?
+    @State private var match: (kind: TMDBTitle.Kind, tmdbID: Int, services: [StreamingService], ownedOnApple: Bool)?
 
     var body: some View {
         Group {
             if let match {
-                WatchOnRow(services: match.services, kind: match.kind, tmdbID: match.tmdbID, title: item.name ?? "")
+                WatchOnRow(services: match.services, ownedOnApple: match.ownedOnApple, kind: match.kind, tmdbID: match.tmdbID, title: item.name ?? "")
             }
         }
         .task(id: lookupKey) { await load() }
@@ -255,7 +311,7 @@ struct StreamingAvailabilityRow: View {
     /// Changes when the full item (with provider IDs) arrives, or the settings change.
     private var lookupKey: String {
         [item.id, item.providerID("Tmdb"), item.providerID("Imdb"), library.streaming.settings.region,
-         library.streaming.services.map(\.rawValue).joined(separator: ",")]
+         library.streaming.services.map(\.rawValue).joined(separator: ","), String(library.streaming.apple.matchedCount)]
             .map { $0 ?? "-" }
             .joined(separator: "|")
     }
@@ -266,7 +322,8 @@ struct StreamingAvailabilityRow: View {
             return
         }
         let services = result.availability.services.filter { library.streaming.services.contains($0) }
-        match = services.isEmpty ? nil : (result.kind, result.tmdbID, services)
+        let owned = result.kind == .movie && library.streaming.apple.isOwned(tmdbID: result.tmdbID)
+        match = services.isEmpty && !owned ? nil : (result.kind, result.tmdbID, services, owned)
     }
 }
 
@@ -295,6 +352,13 @@ struct StreamingTitleCard: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if library.isInLibrary(title) { InLibraryBadge() }
+                }
+                .overlay(alignment: .topLeading) {
+                    if library.streaming.apple.isOwned(title) {
+                        AppleOwnedLogo(size: LogoMetrics.small * 1.15)
+                            .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                            .padding(6)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
@@ -374,9 +438,23 @@ struct StreamingCatalogueGrid: View {
     @State private var error: String?
     @AppStorage("streaming-sort") private var sort: StreamingSort = .popular
     @AppStorage("streaming-hide-owned") private var hideOwned = false
+    @AppStorage("streaming-period") private var period: ReleasePeriod = .any
+    /// 0 means all genres. Film and TV genres differ, so each kind remembers its own.
+    @AppStorage private var genreID: Int
+    @State private var genres: [TMDBGenre] = []
+
+    init(service: StreamingService, kind: TMDBTitle.Kind) {
+        self.service = service
+        self.kind = kind
+        _genreID = AppStorage(wrappedValue: 0, "streaming-genre-\(kind.rawValue)")
+    }
+
+    private var genreTitle: String {
+        genres.first { $0.id == genreID }?.name ?? "All Genres"
+    }
 
     private var shown: [TMDBTitle] {
-        hideOwned ? titles.filter { !library.isInLibrary($0) } : titles
+        hideOwned ? titles.filter { !library.isOwned($0) } : titles
     }
 
     var body: some View {
@@ -406,8 +484,12 @@ struct StreamingCatalogueGrid: View {
                 JustWatchCredit().padding(.bottom)
             }
         }
-        .task(id: "\(sort.rawValue)|\(library.streaming.settings.region)") { await reload() }
-        .task { await library.loadTMDBIndex(kind) }
+        .task(id: "\(sort.rawValue)|\(genreID)|\(period.rawValue)|\(library.streaming.settings.region)") { await reload() }
+        .task {
+            genres = await library.streaming.genres(kind: kind)
+            await library.loadTMDBIndex(kind)
+            await library.streaming.matchAppleLibrary()
+        }
         .onChange(of: hideOwned) {
             // Hiding owned titles can leave the screen short; fetch more to fill it.
             if hideOwned, shown.count < 20 { Task { await loadPage() } }
@@ -415,6 +497,13 @@ struct StreamingCatalogueGrid: View {
     }
 
     private var controls: some View {
+        ScrollView(.horizontal, showsIndicators: false) { controlButtons }
+        #if os(tvOS)
+            .scrollClipDisabled()
+        #endif
+    }
+
+    private var controlButtons: some View {
         HStack(spacing: 20) {
             Menu {
                 Picker("Sort by", selection: $sort) {
@@ -422,6 +511,21 @@ struct StreamingCatalogueGrid: View {
                 }
             } label: {
                 Label(sort.title, systemImage: "arrow.up.arrow.down")
+            }
+            Menu {
+                Picker("Genre", selection: $genreID) {
+                    Text("All Genres").tag(0)
+                    ForEach(genres) { Text($0.name).tag($0.id) }
+                }
+            } label: {
+                Label(genreTitle, systemImage: "theatermasks")
+            }
+            Menu {
+                Picker("Released", selection: $period) {
+                    ForEach(ReleasePeriod.allCases) { Text($0.title).tag($0) }
+                }
+            } label: {
+                Label(period.title, systemImage: "calendar")
             }
             Toggle(isOn: $hideOwned) {
                 Text("Hide ones I have")
@@ -454,7 +558,14 @@ struct StreamingCatalogueGrid: View {
         error = nil
         defer { isLoading = false }
         do {
-            let result = try await library.streaming.discover(service, kind: kind, sort: sort, page: page + 1)
+            let result = try await library.streaming.discover(
+                service,
+                kind: kind,
+                sort: sort,
+                genreID: genreID == 0 ? nil : genreID,
+                period: period,
+                page: page + 1
+            )
             let known = Set(titles.map(\.id))
             titles.append(contentsOf: result.titles.filter { !known.contains($0.id) })
             page = result.page
@@ -499,7 +610,7 @@ struct StreamingTitleView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Not in your Jellyfin library")
+                    Text(library.streaming.apple.isOwned(title) ? "Not in your Jellyfin library · owned on Apple" : "Not in your Jellyfin library")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     if let overview = title.overview, !overview.isEmpty {
@@ -508,7 +619,8 @@ struct StreamingTitleView: View {
                             .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
                     }
                     if let services {
-                        if services.isEmpty {
+                        let owned = library.streaming.apple.isOwned(title)
+                        if services.isEmpty && !owned {
                             Text("Not on any of your streaming services right now.")
                                 .foregroundStyle(.secondary)
                         } else {
@@ -517,6 +629,9 @@ struct StreamingTitleView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 HStack(spacing: LogoMetrics.button * 0.3) {
+                                    if owned {
+                                        OpenInServiceButton(service: .appleTV, kind: title.kind, tmdbID: title.tmdbID, title: title.title, ownedOnApple: true)
+                                    }
                                     ForEach(services) { service in
                                         OpenInServiceButton(service: service, kind: title.kind, tmdbID: title.tmdbID, title: title.title)
                                     }

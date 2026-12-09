@@ -108,6 +108,9 @@ final class LibraryModel {
 
     func isInLibrary(_ title: TMDBTitle) -> Bool { libraryItem(matching: title) != nil }
 
+    /// In Jellyfin, or bought on Apple. "Not in your library" rows leave out both.
+    func isOwned(_ title: TMDBTitle) -> Bool { isInLibrary(title) || streaming.apple.isOwned(title) }
+
     /// Builds the TMDB index for films or shows, once per session. Hidden libraries are left out.
     func loadTMDBIndex(_ kind: TMDBTitle.Kind) async {
         guard tmdbIndex[kind] == nil else { return }

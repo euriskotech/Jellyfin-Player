@@ -74,6 +74,11 @@ App/Resources               Asset catalog
 - Access tokens are stored in the Keychain. Server and user names are stored in UserDefaults.
 - Plain `http://` servers on the local network are allowed, since that's how most home servers run.
 - Typing just a host name tries `https://host`, then `http://host:8096`, then `http://host`.
+- Owned on Apple: Apple doesn't let other apps read iTunes / Apple TV purchases, so the app uses an exported
+  list (CSV with `title`, `runtime_min`, `director`, `genre` columns). Import it in Settings > Streaming Services on
+  iPhone or iPad, or, for Apple TV, put it at `Config/AppleOwned/AppleOwnedFilms.csv` and run `xcodegen generate`
+  before building. That folder is git-ignored so the list never lands in this public repo. Films are matched on
+  TMDB by title and running time, get a gold Apple tab in Movies, and play in the Apple TV app.
 
 ## Credits
 

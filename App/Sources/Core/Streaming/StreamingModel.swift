@@ -7,6 +7,8 @@ import Observation
 @Observable
 final class StreamingModel {
     let settings = StreamingSettings()
+    /// Films owned on Apple (iTunes / Apple TV app purchases), kept apart from Apple TV+.
+    let apple = AppleLibrary()
 
     /// What's available for a title in the chosen country.
     struct Availability: Equatable {
@@ -93,21 +95,52 @@ final class StreamingModel {
 
     // MARK: Browsing
 
-    func discover(_ service: StreamingService, kind: TMDBTitle.Kind, sort: StreamingSort, page: Int) async throws -> TMDBClient.Page {
+    func discover(
+        _ service: StreamingService,
+        kind: TMDBTitle.Kind,
+        sort: StreamingSort,
+        genreID: Int? = nil,
+        period: ReleasePeriod = .any,
+        page: Int
+    ) async throws -> TMDBClient.Page {
         guard let client else { throw TMDBError.noKey }
         return try await client.discover(
             kind: kind,
             providers: service.discoverProviders,
             region: settings.region,
             sort: sort,
+            genreID: genreID,
+            period: period,
             page: page
         )
+    }
+
+    @ObservationIgnored private var genreCache: [TMDBTitle.Kind: [TMDBGenre]] = [:]
+
+    /// Film or TV genres, fetched once.
+    func genres(kind: TMDBTitle.Kind) async -> [TMDBGenre] {
+        if let cached = genreCache[kind] { return cached }
+        guard let client, let genres = try? await client.genres(kind: kind) else { return [] }
+        genreCache[kind] = genres
+        return genres
     }
 
     /// Films and shows a person is known for, grouped by the services they're on.
     func titles(forPersonTMDBID personID: Int, limit: Int = 40) async -> [StreamingService: [TMDBTitle]] {
         guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [:] }
         return await group(Array(credits.prefix(limit)))
+    }
+
+    /// Searches TMDB and groups the top films and shows by the services they're on.
+    func search(_ term: String, limit: Int = 20) async -> [StreamingService: [TMDBTitle]] {
+        guard isEnabled, let client, let results = try? await client.searchMulti(term) else { return [:] }
+        return await group(Array(results.prefix(limit)))
+    }
+
+    /// Matches any not-yet-matched owned Apple films on TMDB. Needs a TMDB key.
+    func matchAppleLibrary() async {
+        guard let client else { return }
+        await apple.matchAll(using: client)
     }
 
     // MARK: Logos and links
