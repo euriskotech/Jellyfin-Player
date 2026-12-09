@@ -10,6 +10,8 @@ struct LibraryView: View {
     @State private var items: [BaseItemDto] = []
     @State private var total = 0
     @State private var sort: LibraryService.Sort = .name
+    @State private var filter = LibraryService.Filter()
+    @State private var genres: [String] = []
     @State private var isLoading = false
     @State private var error: String?
     @State private var source: LibrarySource = .jellyfin
@@ -65,13 +67,10 @@ struct LibraryView: View {
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
         }
         #endif
-        .toolbar {
-            if source == .jellyfin {
-                sortMenu
-            }
-        }
         .onChange(of: sort) { Task { await reload() } }
+        .onChange(of: filter) { Task { await reload() } }
         .task { if items.isEmpty { await reload() } }
+        .task { genres = (try? await library.service.genres(in: libraryItem)) ?? [] }
     }
 
     private var hasSourceSwitch: Bool { streamingKind != nil || showAppleOwned }
@@ -136,28 +135,55 @@ struct LibraryView: View {
     }
 
     private var jellyfinGrid: some View {
-        LoadState(isLoading: isLoading, error: error, isEmpty: items.isEmpty, retry: reload) {
-            ScrollView {
-                PosterGrid(items: items, onItemAppear: loadMoreIfNeeded) {
-                    if isLoading { ProgressView().padding() }
+        VStack(spacing: 0) {
+            filterBar
+            LoadState(
+                isLoading: isLoading,
+                error: error,
+                isEmpty: items.isEmpty,
+                emptyText: filter == LibraryService.Filter() ? "Nothing here yet." : "Nothing matches these filters.",
+                retry: reload
+            ) {
+                ScrollView {
+                    PosterGrid(items: items, onItemAppear: loadMoreIfNeeded) {
+                        if isLoading { ProgressView().padding() }
+                    }
                 }
+                .pageScrolling(pageScroller)
             }
-            .pageScrolling(pageScroller)
         }
     }
 
-    @ToolbarContentBuilder
-    private var sortMenu: some ToolbarContent {
-        ToolbarItem {
+    /// Sort, genre, release years and watched state, like the streaming tabs.
+    private var filterBar: some View {
+        FilterBar {
             Menu {
                 Picker("Sort by", selection: $sort) {
-                    ForEach(LibraryService.Sort.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
+                    ForEach(LibraryService.Sort.allCases) { Text($0.title).tag($0) }
                 }
             } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
+                Label(sort.title, systemImage: "arrow.up.arrow.down")
             }
+            Menu {
+                Picker("Genre", selection: $filter.genre) {
+                    Text("All Genres").tag(String?.none)
+                    ForEach(genres, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+            } label: {
+                Label(filter.genre ?? "All Genres", systemImage: "theatermasks")
+            }
+            Menu {
+                Picker("Released", selection: $filter.period) {
+                    ForEach(ReleasePeriod.allCases) { Text($0.title).tag($0) }
+                }
+            } label: {
+                Label(filter.period.title, systemImage: "calendar")
+            }
+            Toggle(isOn: $filter.unwatchedOnly) { Text("Unwatched") }
+                #if os(iOS)
+                .toggleStyle(.button)
+                #endif
+                .fixedSize()
         }
     }
 
@@ -181,7 +207,7 @@ struct LibraryView: View {
         error = nil
         defer { isLoading = false }
         do {
-            let page = try await library.service.items(in: libraryItem, sort: sort, startIndex: items.count, limit: pageSize)
+            let page = try await library.service.items(in: libraryItem, sort: sort, filter: filter, startIndex: items.count, limit: pageSize)
             items.append(contentsOf: page.items)
             total = page.total
         } catch {

@@ -111,13 +111,47 @@ struct LibraryService {
         }
     }
 
+    /// Narrowing a library grid: by genre, release years and watched state.
+    struct Filter: Equatable {
+        var genre: String?
+        var period: ReleasePeriod = .any
+        var unwatchedOnly = false
+
+        /// Jellyfin takes a list of years rather than a range.
+        var years: [Int]? {
+            let range = period.years()
+            guard range.from != nil || range.to != nil else { return nil }
+            let currentYear = Calendar.current.component(.year, from: Date())
+            let from = range.from ?? 1900
+            let to = range.to ?? currentYear
+            return from <= to ? Array(from...to) : nil
+        }
+    }
+
+    /// Genres used in a library, for its filter menu.
+    func genres(in library: BaseItemDto) async throws -> [String] {
+        let parameters = Paths.GetGenresParameters(
+            parentID: library.id,
+            includeItemTypes: Self.itemTypes(for: library),
+            userID: userID,
+            sortBy: [.sortName],
+            enableImages: false
+        )
+        let result = try await client.send(Paths.getGenres(parameters: parameters)).value
+        return (result.items ?? []).compactMap(\.name)
+    }
+
     func items(
         in library: BaseItemDto,
         sort: Sort,
+        filter: Filter = Filter(),
         startIndex: Int,
         limit: Int
     ) async throws -> (items: [BaseItemDto], total: Int) {
         var parameters = Paths.GetItemsParameters(userID: userID)
+        if let genre = filter.genre { parameters.genres = [genre] }
+        parameters.years = filter.years
+        if filter.unwatchedOnly { parameters.filters = [.isUnplayed] }
         parameters.parentID = library.id
         parameters.isRecursive = true
         parameters.includeItemTypes = Self.itemTypes(for: library)
