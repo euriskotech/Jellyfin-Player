@@ -35,8 +35,26 @@ open JellyfinPlayer.xcodeproj
 ```
 
 Pick the **JellyfinPlayer** scheme for iPhone and iPad, or **JellyfinPlayerTV** for Apple TV.
-To run on a real device, choose your team under *Signing & Capabilities* (or set `DEVELOPMENT_TEAM`
-in `project.yml`).
+To run on a real device, put your Team ID in `Config/Secrets.xcconfig` as `DEVELOPMENT_TEAM = ABCDE12345`
+(see `Config/App.xcconfig`) and re-run `xcodegen generate`. Picking a team under *Signing & Capabilities*
+also works, but is lost the next time the project is generated.
+
+## TestFlight
+
+Both apps share one bundle ID (`com.euriskotech.jellyfinplayer`), so they are one App Store Connect app
+with iOS and tvOS builds, and a tester gets both.
+
+1. Create the app once in App Store Connect (*Apps > + > New App*), ticking iOS and tvOS, with bundle ID
+   `com.euriskotech.jellyfinplayer` (register it first under *Certificates, IDs & Profiles > Identifiers*
+   if it isn't in the list).
+2. In Xcode pick the scheme and *Any iOS Device* or *Any tvOS Device*, then *Product > Archive*.
+3. In the Organizer, *Distribute App > TestFlight & App Store* (or *TestFlight Internal Only*). Leave
+   *Manage version and build number* on, so each upload gets a new build number. Repeat for the other scheme.
+4. In App Store Connect > TestFlight, add testers. Internal testers (up to 100) must be users on your team
+   (*Users and Access*) and get builds straight away. External testers just need an email or a public link,
+   but the first build of each version goes through a short Beta App Review.
+5. Testers install the TestFlight app on their iPhone, iPad or Apple TV and accept the invite. Builds expire
+   after 90 days.
 
 The `.xcodeproj` is generated from `project.yml` and isn't committed, so there are no project-file merge
 conflicts.
@@ -49,6 +67,7 @@ App/Sources/App             App entry point and top-level navigation
 App/Sources/Core            Session state, saved servers/users, Keychain, server address handling
 App/Sources/Features        Screens, grouped by feature
 App/Resources               Asset catalog
+App/Resources-tvOS          Apple TV app icon and Top Shelf images
 ```
 
 ## Notes
