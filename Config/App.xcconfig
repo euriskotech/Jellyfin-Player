@@ -6,7 +6,13 @@
 //     TMDB_API_KEY = your_key_here
 //
 // A v3 API key or a v4 read access token both work.
+//
+// Signing for real devices and TestFlight: add your Apple Developer Team ID to the same file
+// (developer.apple.com > Account > Membership details), so it isn't lost when you re-run xcodegen:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
 
 TMDB_API_KEY =
+DEVELOPMENT_TEAM =
 
 #include? "Secrets.xcconfig"
