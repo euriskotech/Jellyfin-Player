@@ -8,7 +8,7 @@ struct HomeView: View {
     @State private var nextUp: [BaseItemDto] = []
     @State private var favourites: [BaseItemDto] = []
     @State private var recentlyAdded: [String: [BaseItemDto]] = [:]
-    @State private var netflixPicks: [TMDBTitle] = []
+    @State private var streamingPicks: [StreamingService: [TMDBTitle]] = [:]
     @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var error: String?
@@ -46,8 +46,8 @@ struct HomeView: View {
             ItemRow(title: "Favourites", items: favourites)
         case let .recentlyAdded(libraryID):
             ItemRow(title: "Recently Added in \(library.libraryName(id: libraryID))", items: recentlyAdded[libraryID] ?? [])
-        case .notInLibraryOnNetflix:
-            StreamingTitleRow(title: "Not in Your Library", titles: netflixPicks)
+        case let .notInLibrary(service):
+            StreamingTitleRow(service: service, title: "Not in Your Library", titles: streamingPicks[service] ?? [])
         }
     }
 
@@ -79,18 +79,27 @@ struct HomeView: View {
         recentlyAdded = latest
         hasLoaded = true
 
-        if sections.contains(.notInLibraryOnNetflix) {
-            netflixPicks = await loadNetflixPicks()
+        let streamingServices = sections.compactMap { section -> StreamingService? in
+            if case let .notInLibrary(service) = section { return service }
+            return nil
+        }
+        if !streamingServices.isEmpty {
+            await library.streaming.loadLogos()
+            await library.loadTMDBIndex(.movie)
+            await library.loadTMDBIndex(.tv)
+            var picks: [StreamingService: [TMDBTitle]] = [:]
+            for service in streamingServices {
+                picks[service] = await loadPicks(for: service)
+            }
+            streamingPicks = picks
         }
     }
 
-    /// Popular films and shows on Netflix that aren't in the library, alternating.
-    private func loadNetflixPicks() async -> [TMDBTitle] {
+    /// Popular films and shows on a service that aren't in the library, alternating.
+    private func loadPicks(for service: StreamingService) async -> [TMDBTitle] {
         let streaming = library.streaming
-        await library.loadTMDBIndex(.movie)
-        await library.loadTMDBIndex(.tv)
-        let movies = (try? await streaming.discover(.netflix, kind: .movie, sort: .popular, page: 1).titles) ?? []
-        let shows = (try? await streaming.discover(.netflix, kind: .tv, sort: .popular, page: 1).titles) ?? []
+        let movies = (try? await streaming.discover(service, kind: .movie, sort: .popular, page: 1).titles) ?? []
+        let shows = (try? await streaming.discover(service, kind: .tv, sort: .popular, page: 1).titles) ?? []
         var mixed: [TMDBTitle] = []
         for index in 0..<max(movies.count, shows.count) {
             if index < movies.count { mixed.append(movies[index]) }

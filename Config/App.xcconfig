@@ -1,6 +1,6 @@
 // Shared build settings for both apps.
 //
-// TMDB key for Netflix availability (optional). Rather than typing it into Settings on every device,
+// TMDB key for streaming availability (optional). Rather than typing it into Settings on every device,
 // create Config/Secrets.xcconfig (it's git-ignored, so the key never lands in the repo) containing:
 //
 //     TMDB_API_KEY = your_key_here

@@ -7,8 +7,8 @@ struct PersonDetailView: View {
     @State private var person: BaseItemDto
     @State private var films: [BaseItemDto] = []
     @State private var shows: [BaseItemDto] = []
-    /// Their films and shows on Netflix that aren't in the library.
-    @State private var onNetflix: [TMDBTitle] = []
+    /// Their films and shows on each streaming service that aren't in the library.
+    @State private var streaming: [StreamingService: [TMDBTitle]] = [:]
     @State private var isLoading = true
     @State private var showFullBio = false
 
@@ -42,8 +42,10 @@ struct PersonDetailView: View {
                 if !shows.isEmpty {
                     ItemRow(title: "TV Shows (\(shows.count))", items: shows)
                 }
-                if !onNetflix.isEmpty {
-                    StreamingTitleRow(title: "Not in Your Library", titles: onNetflix)
+                ForEach(library.streaming.services.filter { streaming[$0]?.isEmpty == false }) { service in
+                    StreamingTitleRow(service: service, title: "Not in Your Library", titles: streaming[service] ?? [])
+                }
+                if streaming.values.contains(where: { !$0.isEmpty }) {
                     JustWatchCredit().padding(.horizontal)
                 }
             }
@@ -55,7 +57,7 @@ struct PersonDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await load() }
-        .task(id: person.providerID("Tmdb")) { await loadNetflix() }
+        .task(id: person.providerID("Tmdb")) { await loadStreaming() }
     }
 
     private var header: some View {
@@ -107,12 +109,12 @@ struct PersonDetailView: View {
         shows = (try? await library.removingHidden(result.shows)) ?? result.shows
     }
 
-    private func loadNetflix() async {
+    private func loadStreaming() async {
         guard library.streaming.isEnabled, let tmdbID = person.tmdbID else { return }
-        async let movies: Void = library.loadTMDBIndex(.movie)
-        async let series: Void = library.loadTMDBIndex(.tv)
-        let titles = await library.streaming.titles(forPersonTMDBID: tmdbID, on: .netflix)
-        _ = await (movies, series)
-        onNetflix = titles.filter { !library.isInLibrary($0) }
+        await library.streaming.loadLogos()
+        await library.loadTMDBIndex(.movie)
+        await library.loadTMDBIndex(.tv)
+        let grouped = await library.streaming.titles(forPersonTMDBID: tmdbID)
+        streaming = grouped.mapValues { titles in titles.filter { !library.isInLibrary($0) } }
     }
 }
