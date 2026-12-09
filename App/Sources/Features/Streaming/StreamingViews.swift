@@ -440,7 +440,7 @@ struct StreamingCatalogueGrid: View {
     @AppStorage("streaming-hide-owned") private var hideOwned = false
 
     private var shown: [TMDBTitle] {
-        hideOwned ? titles.filter { !library.isInLibrary($0) } : titles
+        hideOwned ? titles.filter { !library.isOwned($0) } : titles
     }
 
     var body: some View {
@@ -471,7 +471,10 @@ struct StreamingCatalogueGrid: View {
             }
         }
         .task(id: "\(sort.rawValue)|\(library.streaming.settings.region)") { await reload() }
-        .task { await library.loadTMDBIndex(kind) }
+        .task {
+            await library.loadTMDBIndex(kind)
+            await library.streaming.matchAppleLibrary()
+        }
         .onChange(of: hideOwned) {
             // Hiding owned titles can leave the screen short; fetch more to fill it.
             if hideOwned, shown.count < 20 { Task { await loadPage() } }

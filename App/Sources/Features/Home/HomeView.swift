@@ -47,7 +47,9 @@ struct HomeView: View {
         case let .recentlyAdded(libraryID):
             ItemRow(title: "Recently Added in \(library.libraryName(id: libraryID))", items: recentlyAdded[libraryID] ?? [])
         case let .notInLibrary(service):
-            StreamingTitleRow(service: service, title: "Not in Your Library", titles: streamingPicks[service] ?? [])
+            // Filtered as drawn, so titles drop out as Apple purchases finish matching.
+            StreamingTitleRow(service: service, title: "Not in Your Library",
+                              titles: Array((streamingPicks[service] ?? []).filter { !library.isOwned($0) }.prefix(24)))
         }
     }
 
@@ -85,6 +87,7 @@ struct HomeView: View {
         }
         if !streamingServices.isEmpty {
             await library.streaming.loadLogos()
+            Task { await library.streaming.matchAppleLibrary() }
             await library.loadTMDBIndex(.movie)
             await library.loadTMDBIndex(.tv)
             var picks: [StreamingService: [TMDBTitle]] = [:]
@@ -105,7 +108,7 @@ struct HomeView: View {
             if index < movies.count { mixed.append(movies[index]) }
             if index < shows.count { mixed.append(shows[index]) }
         }
-        return Array(mixed.filter { !library.isInLibrary($0) }.prefix(24))
+        return mixed
     }
 }
 

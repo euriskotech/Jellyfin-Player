@@ -42,10 +42,10 @@ struct PersonDetailView: View {
                 if !shows.isEmpty {
                     ItemRow(title: "TV Shows (\(shows.count))", items: shows)
                 }
-                ForEach(library.streaming.services.filter { streaming[$0]?.isEmpty == false }) { service in
-                    StreamingTitleRow(service: service, title: "Not in Your Library", titles: streaming[service] ?? [])
+                ForEach(library.streaming.services.filter { !notOwned($0).isEmpty }) { service in
+                    StreamingTitleRow(service: service, title: "Not in Your Library", titles: notOwned(service))
                 }
-                if streaming.values.contains(where: { !$0.isEmpty }) {
+                if library.streaming.services.contains(where: { !notOwned($0).isEmpty }) {
                     JustWatchCredit().padding(.horizontal)
                 }
             }
@@ -109,12 +109,19 @@ struct PersonDetailView: View {
         shows = (try? await library.removingHidden(result.shows)) ?? result.shows
     }
 
+    /// Titles on a service that aren't in Jellyfin or bought on Apple. Filtered as they're drawn,
+    /// so they drop out once the Jellyfin index and Apple matches finish loading.
+    private func notOwned(_ service: StreamingService) -> [TMDBTitle] {
+        (streaming[service] ?? []).filter { !library.isOwned($0) }
+    }
+
     private func loadStreaming() async {
         guard library.streaming.isEnabled, let tmdbID = person.tmdbID else { return }
         await library.streaming.loadLogos()
         await library.loadTMDBIndex(.movie)
         await library.loadTMDBIndex(.tv)
+        Task { await library.streaming.matchAppleLibrary() }
         let grouped = await library.streaming.titles(forPersonTMDBID: tmdbID)
-        streaming = grouped.mapValues { titles in titles.filter { !library.isInLibrary($0) } }
+        streaming = grouped
     }
 }
