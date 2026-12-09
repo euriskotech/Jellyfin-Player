@@ -145,6 +145,42 @@ enum ReleasePeriod: String, CaseIterable, Identifiable {
     }
 }
 
+/// The extra things a title page shows that TMDB's list results don't include.
+struct TMDBDetails: Sendable {
+    struct Person: Identifiable, Sendable {
+        let tmdbID: Int
+        let name: String
+        /// The character for actors, otherwise the job.
+        var role: String?
+        let profilePath: String?
+
+        var id: String { "\(tmdbID)|\(role ?? "")" }
+
+        var photoURL: URL? {
+            profilePath.flatMap { URL(string: "https://image.tmdb.org/t/p/w185\($0)") }
+        }
+    }
+
+    let runtimeMinutes: Int?
+    let genres: [String]
+    let tagline: String?
+    let overview: String?
+    /// "15", "PG-13" and so on, for the chosen country (or the US when it has none).
+    let certificate: String?
+    let logoPath: String?
+    let backdropPath: String?
+    let cast: [Person]
+    let crew: [Person]
+
+    var logoURL: URL? {
+        logoPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w500\($0)") }
+    }
+
+    var backdropURL: URL? {
+        backdropPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w1280\($0)") }
+    }
+}
+
 struct TMDBGenre: Identifiable, Hashable, Decodable {
     let id: Int
     let name: String
@@ -395,6 +431,117 @@ struct TMDBClient: Sendable {
         struct Details: Decodable { let runtime: Int? }
         let details: Details = try await get("/movie/\(id)")
         return details.runtime
+    }
+
+    /// The rest of a title's page: running time, genres, certificate, logo artwork and cast & crew, in one request.
+    func details(kind: TMDBTitle.Kind, id: Int, region: String) async throws -> TMDBDetails {
+        struct Raw: Decodable {
+            struct Credits: Decodable {
+                let cast: [Person]?
+                let crew: [Person]?
+            }
+            struct Person: Decodable {
+                let id: Int
+                let name: String
+                let character: String?
+                let job: String?
+                let profilePath: String?
+            }
+            struct Images: Decodable {
+                let logos: [Image]?
+            }
+            struct Image: Decodable {
+                let filePath: String
+                let iso6391: String?
+                let voteAverage: Double?
+            }
+            struct ReleaseDates: Decodable {
+                struct Country: Decodable {
+                    let iso31661: String
+                    let releaseDates: [Release]
+                }
+                struct Release: Decodable {
+                    let certification: String?
+                }
+                let results: [Country]
+            }
+            struct ContentRatings: Decodable {
+                struct Country: Decodable {
+                    let iso31661: String
+                    let rating: String?
+                }
+                let results: [Country]
+            }
+
+            let runtime: Int?
+            let episodeRunTime: [Int]?
+            let genres: [TMDBGenre]?
+            let tagline: String?
+            let overview: String?
+            let backdropPath: String?
+            let credits: Credits?
+            let images: Images?
+            let releaseDates: ReleaseDates?
+            let contentRatings: ContentRatings?
+        }
+
+        let languageCode = String(language.prefix(2))
+        let raw: Raw = try await get("/\(kind.rawValue)/\(id)", query: [
+            "append_to_response": kind == .movie ? "credits,images,release_dates" : "credits,images,content_ratings",
+            "include_image_language": "\(languageCode),en,null",
+        ])
+
+        let certificate: String? = {
+            func pick(_ country: String) -> String? {
+                if kind == .movie {
+                    return raw.releaseDates?.results.first { $0.iso31661 == country }?
+                        .releaseDates.compactMap(\.certification).first { !$0.isEmpty }
+                }
+                return raw.contentRatings?.results.first { $0.iso31661 == country }?.rating.flatMap { $0.isEmpty ? nil : $0 }
+            }
+            return pick(region) ?? pick("US")
+        }()
+
+        // Prefer a logo in the app's language, then English, then one without words; best rated first.
+        let logos = (raw.images?.logos ?? []).sorted { ($0.voteAverage ?? 0) > ($1.voteAverage ?? 0) }
+        let logo = logos.first { $0.iso6391 == languageCode } ?? logos.first { $0.iso6391 == "en" } ?? logos.first
+
+        let cast = (raw.credits?.cast ?? []).prefix(30).map {
+            TMDBDetails.Person(tmdbID: $0.id, name: $0.name, role: $0.character.flatMap { $0.isEmpty ? nil : $0 }, profilePath: $0.profilePath)
+        }
+
+        // Crew: director, writers, producers, composer, each person once with their jobs joined.
+        let rank: [String: Int] = ["Director": 0, "Screenplay": 1, "Writer": 1, "Novel": 2, "Story": 2,
+                                   "Creator": 0, "Producer": 3, "Executive Producer": 4, "Original Music Composer": 5,
+                                   "Director of Photography": 6]
+        var crew: [TMDBDetails.Person] = []
+        let sortedCrew = (raw.credits?.crew ?? []).enumerated()
+            .filter { rank[$0.element.job ?? ""] != nil }
+            .sorted { (rank[$0.element.job ?? ""]!, $0.offset) < (rank[$1.element.job ?? ""]!, $1.offset) }
+            .map(\.element)
+        for member in sortedCrew {
+            let job = member.job ?? ""
+            if let index = crew.firstIndex(where: { $0.tmdbID == member.id }) {
+                if !(crew[index].role ?? "").contains(job) {
+                    crew[index].role = [crew[index].role, job].compactMap { $0 }.joined(separator: ", ")
+                }
+            } else {
+                crew.append(TMDBDetails.Person(tmdbID: member.id, name: member.name, role: job, profilePath: member.profilePath))
+            }
+        }
+
+        let minutes = raw.runtime ?? raw.episodeRunTime?.first
+        return TMDBDetails(
+            runtimeMinutes: minutes.flatMap { $0 > 0 ? $0 : nil },
+            genres: (raw.genres ?? []).map(\.name),
+            tagline: raw.tagline.flatMap { $0.isEmpty ? nil : $0 },
+            overview: raw.overview.flatMap { $0.isEmpty ? nil : $0 },
+            certificate: certificate,
+            logoPath: logo?.filePath,
+            backdropPath: raw.backdropPath,
+            cast: Array(cast),
+            crew: Array(crew.prefix(20))
+        )
     }
 
     /// Checks the key with a cheap request.

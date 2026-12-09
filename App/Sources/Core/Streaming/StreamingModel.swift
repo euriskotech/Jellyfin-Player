@@ -125,6 +125,17 @@ final class StreamingModel {
         return genres
     }
 
+    @ObservationIgnored private var detailsCache: [String: TMDBDetails] = [:]
+
+    /// Running time, genres, logo and cast & crew for a title page. Needs only a TMDB key.
+    func details(for title: TMDBTitle) async -> TMDBDetails? {
+        let key = "\(settings.region):\(title.id)"
+        if let cached = detailsCache[key] { return cached }
+        guard let client, let details = try? await client.details(kind: title.kind, id: title.tmdbID, region: settings.region) else { return nil }
+        detailsCache[key] = details
+        return details
+    }
+
     /// Films and shows a person is known for, grouped by the services they're on.
     func titles(forPersonTMDBID personID: Int, limit: Int = 40) async -> [StreamingService: [TMDBTitle]] {
         guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [:] }

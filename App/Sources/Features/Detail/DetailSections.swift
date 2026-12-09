@@ -17,7 +17,7 @@ struct DetailSection<Content: View>: View {
 }
 
 /// Code shared by the horizontal rows on detail pages.
-private struct DetailRow<Content: View>: View {
+struct DetailRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {

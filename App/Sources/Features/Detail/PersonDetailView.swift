@@ -99,6 +99,14 @@ struct PersonDetailView: View {
 
     private func load() async {
         defer { isLoading = false }
+        // People from a TMDB cast list arrive with just a name and TMDB ID; find them in Jellyfin by name.
+        if person.id == nil, let name = person.name, let found = try? await library.service.person(named: name) {
+            var resolved = found
+            if resolved.tmdbID == nil, let tmdbID = person.tmdbID {
+                resolved.providerIDs = (resolved.providerIDs ?? [:]).merging(["Tmdb": String(tmdbID)]) { current, _ in current }
+            }
+            person = resolved
+        }
         guard let id = person.id else { return }
         if let full = try? await library.service.item(id: id) {
             person = full

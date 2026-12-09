@@ -285,6 +285,16 @@ struct LibraryService {
 
     // MARK: Search
 
+    /// The Jellyfin person with exactly this name, for cast lists that come from TMDB.
+    func person(named name: String) async throws -> BaseItemDto? {
+        var parameters = Paths.GetPersonsParameters()
+        parameters.searchTerm = name
+        parameters.limit = 10
+        parameters.userID = userID
+        let people = try await client.send(Paths.getPersons(parameters: parameters)).value.items ?? []
+        return people.first { $0.name?.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     func search(_ term: String, limit: Int = 60) async throws -> [BaseItemDto] {
         var parameters = Paths.GetItemsParameters(userID: userID)
         parameters.searchTerm = term

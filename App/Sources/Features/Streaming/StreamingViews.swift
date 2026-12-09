@@ -247,28 +247,42 @@ struct OpenInServiceButton: View {
     var size: CGFloat = LogoMetrics.button
     /// Shows the gold "owned on Apple" logo; the film opens in the Apple TV app like Apple TV+ titles do.
     var ownedOnApple = false
+    /// A big Play button, like the one on Jellyfin pages, instead of the logo.
+    var asPlayButton = false
 
     @State private var isOpening = false
     @State private var showFailure = false
 
     var body: some View {
-        Button {
-            Task { await open() }
-        } label: {
-            Group {
-                if ownedOnApple {
-                    AppleOwnedLogo(size: size)
-                } else {
-                    ServiceLogo(service: service, size: size)
+        Group {
+            if asPlayButton {
+                Button {
+                    Task { await open() }
+                } label: {
+                    Label(ownedOnApple ? "Play in Apple TV" : "Play in \(service.name)", systemImage: "play.fill")
+                        .frame(minWidth: 120)
                 }
-            }
-                .overlay {
-                    if isOpening {
-                        ProgressView().tint(.white)
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button {
+                    Task { await open() }
+                } label: {
+                    Group {
+                        if ownedOnApple {
+                            AppleOwnedLogo(size: size)
+                        } else {
+                            ServiceLogo(service: service, size: size)
+                        }
+                    }
+                    .overlay {
+                        if isOpening {
+                            ProgressView().tint(.white)
+                        }
                     }
                 }
+                .buttonStyle(LogoButtonStyle(cornerRadius: size * 0.22))
+            }
         }
-        .buttonStyle(LogoButtonStyle(cornerRadius: size * 0.22))
         .disabled(isOpening)
         .accessibilityLabel(ownedOnApple ? "Play your copy in the Apple TV app" : "Open in \(service.name)")
         .alert("Couldn't open \(appName)", isPresented: $showFailure) {
@@ -622,96 +636,175 @@ struct StreamingCatalogueGrid: View {
 
 // MARK: Title page
 
-/// Page for a streaming title that isn't in the Jellyfin library.
+/// Page for a title that isn't in the Jellyfin library, such as a film owned on Apple,
+/// laid out like a Jellyfin film page: full backdrop coloured from the artwork, logo, facts,
+/// a Play button for films you own on Apple, the services it's on, then cast and crew.
 struct StreamingTitleView: View {
     @Environment(LibraryModel.self) private var library
     let title: TMDBTitle
     @State private var services: [StreamingService]?
+    @State private var details: TMDBDetails?
 
-    #if os(tvOS)
-    private let heroHeight: CGFloat = 620
-    #else
-    private let heroHeight: CGFloat = 360
-    #endif
+    private var owned: Bool { library.streaming.apple.isOwned(title) }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                ZStack(alignment: .bottomLeading) {
-                    RemoteImage(url: title.backdropURL ?? title.posterURL(width: 780))
-                        .frame(height: heroHeight)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
-                        .overlay {
-                            LinearGradient(colors: [.clear, .black.opacity(0.6), .black], startPoint: .center, endPoint: .bottom)
-                        }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(title.title).font(.largeTitle.bold()).lineLimit(2)
-                        Text(facts).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, DetailMetrics.margin)
-                    .padding(.bottom, 8)
-                }
+            VStack(alignment: .leading, spacing: DetailMetrics.sectionSpacing) {
+                DetailHeroLayout(
+                    backdropURL: title.backdropURL ?? details?.backdropURL ?? title.posterURL(width: 780),
+                    facts: facts,
+                    tagline: details?.tagline,
+                    overview: title.overview.flatMap { $0.isEmpty ? nil : $0 } ?? details?.overview,
+                    genres: details?.genres ?? [],
+                    title: {
+                        LogoOrTitle(url: details?.logoURL, title: title.title, font: .largeTitle.bold(), scale: 1)
+                    },
+                    actions: { actions }
+                )
 
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(library.streaming.apple.isOwned(title) ? "Not in your Jellyfin library · owned on Apple" : "Not in your Jellyfin library")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    if let overview = title.overview, !overview.isEmpty {
-                        Text(overview)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
-                    }
-                    if let services {
-                        let owned = library.streaming.apple.isOwned(title)
-                        if services.isEmpty && !owned {
-                            Text("Not on any of your streaming services right now.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Watch on")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                HStack(spacing: LogoMetrics.button * 0.3) {
-                                    if owned {
-                                        OpenInServiceButton(service: .appleTV, kind: title.kind, tmdbID: title.tmdbID, title: title.title, ownedOnApple: true)
-                                    }
-                                    ForEach(services) { service in
-                                        OpenInServiceButton(service: service, kind: title.kind, tmdbID: title.tmdbID, title: title.title)
-                                    }
-                                }
-                                .padding(6)
-                                JustWatchCredit()
-                            }
-                        }
-                    } else {
-                        ProgressView()
-                    }
-                }
-                .padding(.horizontal, DetailMetrics.margin)
+                TMDBPeopleSections(cast: details?.cast ?? [], crew: details?.crew ?? [])
             }
             .padding(.bottom, 60)
         }
         .ignoresSafeArea(edges: .top)
-        .background(Color.black.ignoresSafeArea())
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .artworkThemed(imageURL: themeImageURL)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
+            async let detailsLoad = library.streaming.details(for: title)
             let availability = await library.streaming.availability(kind: title.kind, tmdbID: title.tmdbID)
             services = (availability?.services ?? []).filter { library.streaming.services.contains($0) }
+            details = await detailsLoad
         }
     }
 
+    /// A small copy of the backdrop, enough to pick the page colour from.
+    private var themeImageURL: URL? {
+        (title.backdropPath ?? title.posterPath).flatMap { URL(string: "https://image.tmdb.org/t/p/w300\($0)") }
+    }
+
+    @ViewBuilder private var actions: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if owned {
+                HStack(spacing: 16) {
+                    OpenInServiceButton(service: .appleTV, kind: title.kind, tmdbID: title.tmdbID, title: title.title,
+                                        ownedOnApple: true, asPlayButton: true)
+                    if let minutes = details?.runtimeMinutes {
+                        RunningTime(total: Double(minutes * 60))
+                    }
+                }
+            }
+
+            Text(owned ? "Not in your Jellyfin library · owned on Apple" : "Not in your Jellyfin library")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            if let services {
+                if services.isEmpty && !owned {
+                    Text("Not on any of your streaming services right now.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Available on")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: LogoMetrics.button * 0.3) {
+                                if owned {
+                                    OpenInServiceButton(service: .appleTV, kind: title.kind, tmdbID: title.tmdbID, title: title.title, ownedOnApple: true)
+                                }
+                                ForEach(services) { service in
+                                    OpenInServiceButton(service: service, kind: title.kind, tmdbID: title.tmdbID, title: title.title)
+                                }
+                            }
+                            .padding(6)
+                        }
+                        #if os(tvOS)
+                        .scrollClipDisabled()
+                        #endif
+                        JustWatchCredit()
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+    }
+
+    /// "1987 · 18 · 1h 34m · ★ 6.9", like the Jellyfin pages.
     private var facts: String {
         [
             title.year,
-            title.kind == .movie ? "Film" : "TV Show",
+            details?.certificate,
+            details?.runtimeMinutes.map { $0 >= 60 ? "\($0 / 60)h \($0 % 60)m" : "\($0)m" },
             title.rating.flatMap { $0 > 0 ? String(format: "★ %.1f", $0) : nil },
+            title.kind == .movie ? nil : "TV Show",
         ]
         .compactMap { $0 }
         .joined(separator: " · ")
+    }
+}
+
+/// Cast and crew rows for a TMDB title, styled like the Jellyfin ones. Tapping someone opens
+/// their page, matched to the same person in Jellyfin by name when they're there.
+struct TMDBPeopleSections: View {
+    let cast: [TMDBDetails.Person]
+    let crew: [TMDBDetails.Person]
+
+    var body: some View {
+        if !cast.isEmpty {
+            DetailSection(title: "Cast") { TMDBPeopleRow(people: cast) }
+        }
+        if !crew.isEmpty {
+            DetailSection(title: "Crew") { TMDBPeopleRow(people: crew) }
+        }
+    }
+}
+
+private struct TMDBPeopleRow: View {
+    let people: [TMDBDetails.Person]
+
+    #if os(tvOS)
+    private let size: CGFloat = 170
+    #else
+    private let size: CGFloat = 92
+    #endif
+
+    var body: some View {
+        DetailRow {
+            LazyHStack(alignment: .top, spacing: CardMetrics.rowSpacing) {
+                ForEach(people) { person in
+                    NavigationLink(value: stub(for: person)) {
+                        VStack(spacing: 6) {
+                            PersonPhoto(url: person.photoURL, size: size)
+                            Text(person.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            if let role = person.role {
+                                Text(role)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(width: size + 20)
+                        .contentShape(Rectangle())
+                    }
+                    .cardButtonStyle()
+                }
+            }
+        }
+    }
+
+    /// A Jellyfin-style person with just a name and TMDB ID; the person page finds the rest.
+    private func stub(for person: TMDBDetails.Person) -> BaseItemDto {
+        var item = BaseItemDto()
+        item.name = person.name
+        item.type = .person
+        item.providerIDs = ["Tmdb": String(person.tmdbID)]
+        return item
     }
 }

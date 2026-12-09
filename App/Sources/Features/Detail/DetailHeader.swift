@@ -20,12 +20,54 @@ enum DetailMetrics {
     #endif
 }
 
-/// Full-bleed backdrop that fades into the page colour, with the logo or title,
-/// facts and overview laid over it, and the page's buttons underneath.
+/// The hero for a Jellyfin film or episode page.
 struct DetailHero<Actions: View>: View {
     @Environment(LibraryModel.self) private var library
-    @Environment(\.artworkTheme) private var theme
     let item: BaseItemDto
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        DetailHeroLayout(
+            backdropURL: library.client.backdropURL(for: item),
+            facts: FactsLine.text(for: item),
+            tagline: item.taglines?.first,
+            overview: item.overview,
+            genres: item.genres ?? [],
+            title: { titleBlock },
+            actions: actions
+        )
+    }
+
+    @ViewBuilder private var titleBlock: some View {
+        if item.type == .episode {
+            VStack(alignment: .leading, spacing: 8) {
+                LogoOrTitle(
+                    url: library.client.imageURL(itemID: item.parentLogoItemID, type: .logo, tag: item.parentLogoImageTag, maxWidth: 600),
+                    title: item.seriesName ?? "",
+                    font: .title2.bold(),
+                    scale: 0.6
+                )
+                Text(item.name ?? "Episode")
+                    .font(.largeTitle.bold())
+                    .lineLimit(2)
+            }
+        } else {
+            LogoOrTitle(url: library.client.logoURL(for: item), title: item.name ?? "Untitled", font: .largeTitle.bold(), scale: 1)
+        }
+    }
+}
+
+/// Full-bleed backdrop that fades into the page colour, with the logo or title,
+/// facts and overview laid over it, and the page's buttons underneath.
+/// Shared by Jellyfin pages and pages for titles from TMDB (such as films owned on Apple).
+struct DetailHeroLayout<Title: View, Actions: View>: View {
+    @Environment(\.artworkTheme) private var theme
+    let backdropURL: URL?
+    let facts: String
+    var tagline: String?
+    var overview: String?
+    var genres: [String] = []
+    @ViewBuilder var title: () -> Title
     @ViewBuilder var actions: () -> Actions
     @State private var badges: [String] = []
     #if os(iOS)
@@ -34,7 +76,7 @@ struct DetailHero<Actions: View>: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            RemoteImage(url: library.client.backdropURL(for: item))
+            RemoteImage(url: backdropURL)
                 .containerRelativeFrame(.vertical) { height, _ in height * DetailMetrics.imageFraction }
                 .frame(maxWidth: .infinity)
                 .clipped()
@@ -71,30 +113,34 @@ struct DetailHero<Actions: View>: View {
     }
 
     private var textColumn: some View {
-                VStack(alignment: .leading, spacing: 14) {
-                    titleBlock
-                    FactsLine(item: item)
-                    if let tagline = item.taglines?.first, !tagline.isEmpty {
-                        Text(tagline).font(.headline).italic()
-                    }
-                    if let overview = item.overview, !overview.isEmpty {
-                        Text(overview)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .lineLimit(4)
-                    }
-                    if let genres = item.genres, !genres.isEmpty {
-                        Text(genres.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    actions()
-                        .padding(.top, 6)
-                    if !badges.isEmpty && !badgesOnRight {
-                        MediaBadgeRow(badges: badges)
-                    }
-                }
-                .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
-                .shadow(color: .black.opacity(0.35), radius: 8)
+        VStack(alignment: .leading, spacing: 14) {
+            title()
+            if !facts.isEmpty {
+                Text(facts)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let tagline, !tagline.isEmpty {
+                Text(tagline).font(.headline).italic()
+            }
+            if let overview, !overview.isEmpty {
+                Text(overview)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(4)
+            }
+            if !genres.isEmpty {
+                Text(genres.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            actions()
+                .padding(.top, 6)
+            if !badges.isEmpty && !badgesOnRight {
+                MediaBadgeRow(badges: badges)
+            }
+        }
+        .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
+        .shadow(color: .black.opacity(0.35), radius: 8)
     }
 
     /// Bottom fade into the page colour, plus a side fade so text stays readable over bright artwork.
@@ -116,28 +162,10 @@ struct DetailHero<Actions: View>: View {
             )
         }
     }
-
-    @ViewBuilder private var titleBlock: some View {
-        if item.type == .episode {
-            VStack(alignment: .leading, spacing: 8) {
-                LogoOrTitle(
-                    url: library.client.imageURL(itemID: item.parentLogoItemID, type: .logo, tag: item.parentLogoImageTag, maxWidth: 600),
-                    title: item.seriesName ?? "",
-                    font: .title2.bold(),
-                    scale: 0.6
-                )
-                Text(item.name ?? "Episode")
-                    .font(.largeTitle.bold())
-                    .lineLimit(2)
-            }
-        } else {
-            LogoOrTitle(url: library.client.logoURL(for: item), title: item.name ?? "Untitled", font: .largeTitle.bold(), scale: 1)
-        }
-    }
 }
 
 /// The item's logo artwork when it has one, otherwise its name in large type.
-private struct LogoOrTitle: View {
+struct LogoOrTitle: View {
     let url: URL?
     let title: String
     let font: Font
@@ -171,18 +199,22 @@ struct FactsLine: View {
     let item: BaseItemDto
 
     var body: some View {
-        let facts: [String] = [
+        Text(Self.text(for: item))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+    }
+
+    static func text(for item: BaseItemDto) -> String {
+        [
             item.type == .episode ? item.seasonEpisodeText : item.productionYear.map(String.init),
             item.officialRating,
             item.runtimeText,
             item.communityRating.map { String(format: "★ %.1f", $0) },
             item.is3D ? "3D" : nil,
             item.isPlayed ? "Watched" : nil,
-        ].compactMap { $0 }
-
-        Text(facts.joined(separator: " · "))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+        ]
+        .compactMap { $0 }
+        .joined(separator: " · ")
     }
 }
 
