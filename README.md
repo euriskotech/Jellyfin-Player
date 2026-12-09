@@ -74,3 +74,9 @@ App/Resources               Asset catalog
 - Access tokens are stored in the Keychain. Server and user names are stored in UserDefaults.
 - Plain `http://` servers on the local network are allowed, since that's how most home servers run.
 - Typing just a host name tries `https://host`, then `http://host:8096`, then `http://host`.
+
+## Credits
+
+The Jellyfin logo is drawn from [jellyfin-ux](https://github.com/jellyfin/jellyfin-ux), © the Jellyfin contributors,
+licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Streaming availability and service logos
+come from JustWatch via TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
