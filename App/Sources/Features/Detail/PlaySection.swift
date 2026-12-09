@@ -7,6 +7,8 @@ struct PlaySection: View {
     let item: BaseItemDto
     /// Which version to play when the film has several. Nil plays the first.
     var mediaSourceID: String?
+    /// The film's trailer, shown as a button beside Play.
+    var trailer: Trailer?
     /// Called after the player closes, so the page can refresh its resume point and watched state.
     var onPlaybackFinished: () async -> Void = {}
 
@@ -68,6 +70,9 @@ struct PlaySection: View {
                         Label("Play", systemImage: "play.fill").frame(minWidth: 120)
                     }
                     .buttonStyle(.borderedProminent)
+                }
+                if let trailer {
+                    TrailerButton(trailer: trailer)
                 }
                 if isStarting {
                     ProgressView()

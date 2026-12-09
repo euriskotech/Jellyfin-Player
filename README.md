@@ -70,6 +70,10 @@ App/Resources               Asset catalog
   no public APIs: title IDs for Netflix, Disney+ and Apple TV come from Wikidata, so those apps open at the
   title when Wikidata knows it. Otherwise iPhone and iPad open the service's search for the title, and Apple TV
   opens the app.
+- Trailers: film and show pages get a Trailer button beside Play. A trailer file in the Jellyfin library plays in
+  the app's own player. Otherwise it uses the trailer link Jellyfin has, or TMDB's trailer when a TMDB key is set
+  (this also covers films owned on Apple and streaming titles). YouTube trailers play inside the app on iPhone and
+  iPad, and open in the YouTube app on Apple TV, which can't show web pages.
 
 - Access tokens are stored in the Keychain. Server and user names are stored in UserDefaults.
 - Plain `http://` servers on the local network are allowed, since that's how most home servers run.

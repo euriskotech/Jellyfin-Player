@@ -249,7 +249,12 @@ struct LibraryService {
     /// Trailers and special features (behind the scenes, deleted scenes and so on) for a film or show.
     func extras(for item: BaseItemDto) async -> [BaseItemDto] {
         guard let id = item.id else { return [] }
-        let trailers = (try? await client.send(Paths.getLocalTrailers(itemID: id, userID: userID)).value) ?? []
+        // Tagged as trailers so the Trailer button can find them among the extras.
+        let trailers = ((try? await client.send(Paths.getLocalTrailers(itemID: id, userID: userID)).value) ?? []).map { trailer in
+            var trailer = trailer
+            if trailer.extraType == nil { trailer.extraType = .trailer }
+            return trailer
+        }
         let specials = (try? await client.send(Paths.getSpecialFeatures(itemID: id, userID: userID)).value) ?? []
         return trailers + specials
     }
