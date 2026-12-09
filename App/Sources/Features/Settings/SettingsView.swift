@@ -43,7 +43,7 @@ struct SettingsView: View {
                 NavigationLink {
                     StreamingSettingsView()
                 } label: {
-                    Label("Streaming (Netflix)", systemImage: "play.tv")
+                    Label("Streaming Services", systemImage: "play.tv")
                 }
             }
 

@@ -35,27 +35,55 @@ struct TMDBTitle: Identifiable, Hashable {
 
 /// Streaming services the app knows how to spot in TMDB's where-to-watch data.
 enum StreamingService: String, CaseIterable, Identifiable {
-    case netflix
+    case netflix, primeVideo, disneyPlus, appleTV, hboMax, paramountPlus
 
     var id: Self { self }
 
     var name: String {
         switch self {
         case .netflix: "Netflix"
+        case .primeVideo: "Prime Video"
+        case .disneyPlus: "Disney+"
+        case .appleTV: "Apple TV+"
+        case .hboMax: "HBO Max"
+        case .paramountPlus: "Paramount+"
         }
     }
 
-    /// TMDB (JustWatch) provider IDs: the main plan, the plan with ads, and Netflix Kids.
+    /// TMDB (JustWatch) provider IDs that count as this service: its main plan and any plan with ads.
+    /// Older IDs are kept so titles still match while TMDB moves them over.
     var providerIDs: Set<Int> {
         switch self {
         case .netflix: [8, 1796, 175]
+        case .primeVideo: [9, 119, 2100]
+        case .disneyPlus: [337]
+        case .appleTV: [350]
+        case .hboMax: [1899, 384]
+        case .paramountPlus: [2303, 2616, 531]
         }
     }
 
-    /// The provider ID used when browsing the service's catalogue.
-    var discoverProviderID: Int {
+    /// The provider whose logo stands for the service.
+    var primaryProviderID: Int {
         switch self {
         case .netflix: 8
+        case .primeVideo: 9
+        case .disneyPlus: 337
+        case .appleTV: 350
+        case .hboMax: 1899
+        case .paramountPlus: 2303
+        }
+    }
+
+    /// Providers to browse the catalogue with, OR-ed together.
+    var discoverProviders: String {
+        switch self {
+        case .netflix: "8|1796"
+        case .primeVideo: "9|119|2100"
+        case .disneyPlus: "337"
+        case .appleTV: "350"
+        case .hboMax: "1899|384"
+        case .paramountPlus: "2303|2616|531"
         }
     }
 }
@@ -130,6 +158,23 @@ struct TMDBClient: Sendable {
         return response.results
     }
 
+    /// Logo paths for every provider in a country, keyed by provider ID.
+    func providerLogos(region: String) async throws -> [Int: String] {
+        struct Entry: Decodable {
+            let providerId: Int
+            let logoPath: String?
+        }
+        struct Response: Decodable { let results: [Entry] }
+        var logos: [Int: String] = [:]
+        for kind in [TMDBTitle.Kind.movie, .tv] {
+            let response: Response = try await get("/watch/providers/\(kind.rawValue)", query: ["watch_region": region])
+            for entry in response.results {
+                if let path = entry.logoPath, logos[entry.providerId] == nil { logos[entry.providerId] = path }
+            }
+        }
+        return logos
+    }
+
     // MARK: Browsing a service
 
     struct Page: Sendable {
@@ -138,9 +183,9 @@ struct TMDBClient: Sendable {
         let totalPages: Int
     }
 
-    func discover(kind: TMDBTitle.Kind, providerID: Int, region: String, sort: StreamingSort, page: Int) async throws -> Page {
+    func discover(kind: TMDBTitle.Kind, providers: String, region: String, sort: StreamingSort, page: Int) async throws -> Page {
         var query = [
-            "with_watch_providers": String(providerID),
+            "with_watch_providers": providers,
             "watch_region": region,
             "with_watch_monetization_types": "flatrate|ads|free",
             "sort_by": sort.sortBy(for: kind),

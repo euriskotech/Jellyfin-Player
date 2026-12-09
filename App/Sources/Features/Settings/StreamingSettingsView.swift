@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings > Customise > Streaming: the TMDB key, country, and whether to show Netflix at all.
+/// Settings > Customise > Streaming: the TMDB key, country, and which services to show.
 struct StreamingSettingsView: View {
     @Environment(LibraryModel.self) private var library
     @State private var testResult: String?
@@ -11,14 +11,30 @@ struct StreamingSettingsView: View {
 
         Form {
             Section {
-                Toggle("Show Netflix availability", isOn: $settings.isEnabled)
+                Toggle("Show streaming services", isOn: $settings.isEnabled)
                 Picker("Country", selection: $settings.region) {
                     ForEach(settings.regionChoices, id: \.self) { code in
                         Text(StreamingSettings.regionName(code)).tag(code)
                     }
                 }
             } footer: {
-                Text("Adds an \u{201C}Also on Netflix\u{201D} badge and an Open in Netflix button to film, show and person pages, a Jellyfin | Netflix switch in Movies and TV Shows, and a home row of Netflix titles you don't have. Netflix plays in its own app.")
+                Text("Adds service logos to film, show and person pages (tap one to open that app at the title), a switch with a logo per service in Movies and TV Shows, and home rows of titles you don't have. Each service plays in its own app.")
+            }
+
+            if settings.isEnabled {
+                Section("Services") {
+                    ForEach(StreamingService.allCases) { service in
+                        Toggle(isOn: Binding(
+                            get: { settings.isShown(service) },
+                            set: { settings.setShown($0, service) }
+                        )) {
+                            HStack(spacing: 12) {
+                                ServiceLogo(service: service, size: LogoMetrics.small * 1.2)
+                                Text(service.name)
+                            }
+                        }
+                    }
+                }
             }
 
             Section {

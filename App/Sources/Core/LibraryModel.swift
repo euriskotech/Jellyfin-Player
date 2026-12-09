@@ -58,8 +58,8 @@ final class LibraryModel {
     var availableHomeSections: [HomeSection] {
         HomeSection.fixed
             + recentlyAddedLibraries.compactMap { library in library.id.map { HomeSection.recentlyAdded(libraryID: $0) } }
-            // The Netflix row only exists once a TMDB key is set up.
-            + (streaming.isEnabled ? [.notInLibraryOnNetflix] : [])
+            // Streaming rows only exist once a TMDB key is set up, one per service shown.
+            + streaming.services.map { HomeSection.notInLibrary($0) }
     }
 
     func libraryName(id: String) -> String {

@@ -2,25 +2,91 @@ import JellyfinAPI
 import SwiftUI
 
 extension StreamingService {
+    /// Brand colour, used behind the name until the logo loads.
     var color: Color {
         switch self {
         case .netflix: Color(red: 0.898, green: 0.035, blue: 0.078)
+        case .primeVideo: Color(red: 0.0, green: 0.659, blue: 0.882)
+        case .disneyPlus: Color(red: 0.067, green: 0.235, blue: 0.812)
+        case .appleTV: Color(white: 0.12)
+        case .hboMax: Color(red: 0.0, green: 0.169, blue: 0.906)
+        case .paramountPlus: Color(red: 0.0, green: 0.392, blue: 1.0)
         }
     }
 }
 
-/// Small coloured "On Netflix" pill.
-struct StreamingBadge: View {
+enum LogoMetrics {
+    #if os(tvOS)
+    static let small: CGFloat = 44
+    static let button: CGFloat = 90
+    static let picker: CGFloat = 70
+    #else
+    static let small: CGFloat = 24
+    static let button: CGFloat = 52
+    static let picker: CGFloat = 40
+    #endif
+}
+
+/// The service's logo from TMDB, or its name on its brand colour until that loads.
+struct ServiceLogo: View {
+    @Environment(LibraryModel.self) private var library
     let service: StreamingService
-    var text: String?
+    var size: CGFloat = LogoMetrics.small
 
     var body: some View {
-        Text(text ?? "On \(service.name)")
-            .font(.caption.weight(.bold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(service.color, in: Capsule())
-            .foregroundStyle(.white)
+        let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+        AsyncImage(url: library.streaming.logoURL(for: service)) { phase in
+            if let image = phase.image {
+                image.resizable().aspectRatio(contentMode: .fill)
+            } else {
+                shape.fill(service.color)
+                    .overlay {
+                        Text(service.name)
+                            .font(.system(size: size * 0.2, weight: .bold))
+                            .minimumScaleFactor(0.5)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white)
+                            .padding(2)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .accessibilityLabel(service.name)
+        .task { await library.streaming.loadLogos() }
+    }
+}
+
+/// Logo buttons grow and get a ring when focused on Apple TV, and a ring when selected.
+struct LogoButtonStyle: ButtonStyle {
+    var isSelected = false
+    var cornerRadius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        LogoButtonLabel(configuration: configuration, isSelected: isSelected, cornerRadius: cornerRadius)
+    }
+}
+
+private struct LogoButtonLabel: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        configuration.label
+            .overlay {
+                if isSelected || isFocused {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(isFocused ? Color.white : Color.accentColor, lineWidth: 3)
+                        .padding(-5)
+                }
+            }
+            .opacity(isSelected || isFocused ? 1 : 0.8)
+            .scaleEffect(isFocused ? 1.12 : (configuration.isPressed ? 0.93 : 1))
+            .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 10, y: 6)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
     }
 }
 
@@ -45,51 +111,96 @@ struct JustWatchCredit: View {
     }
 }
 
-// MARK: Opening Netflix
+// MARK: Library switch
 
-/// Hands off to the Netflix app at the title's page, or as close as the platform allows.
-struct OpenInNetflixButton: View {
+/// What a Movies or TV Shows library is showing: your Jellyfin files, or a streaming service's catalogue.
+enum LibrarySource: Hashable {
+    case jellyfin
+    case service(StreamingService)
+}
+
+/// Jellyfin plus a logo for each streaming service, at the top of Movies and TV Shows.
+struct LibrarySourceSwitch: View {
+    let services: [StreamingService]
+    @Binding var selection: LibrarySource
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: LogoMetrics.picker * 0.35) {
+                Button {
+                    selection = .jellyfin
+                } label: {
+                    Text("Jellyfin")
+                        .font(.headline)
+                        .padding(.horizontal, 16)
+                        .frame(height: LogoMetrics.picker)
+                        .background(Color.secondary.opacity(0.25), in: RoundedRectangle(cornerRadius: LogoMetrics.picker * 0.22, style: .continuous))
+                }
+                .buttonStyle(LogoButtonStyle(isSelected: selection == .jellyfin, cornerRadius: LogoMetrics.picker * 0.22))
+
+                ForEach(services) { service in
+                    Button {
+                        selection = .service(service)
+                    } label: {
+                        ServiceLogo(service: service, size: LogoMetrics.picker)
+                    }
+                    .buttonStyle(LogoButtonStyle(isSelected: selection == .service(service), cornerRadius: LogoMetrics.picker * 0.22))
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+        }
+        #if os(tvOS)
+        .scrollClipDisabled()
+        #endif
+    }
+}
+
+// MARK: Opening a service's app
+
+/// The service's logo as a button that opens its app at the title, or as close as the platform allows.
+struct OpenInServiceButton: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.openURL) private var openURL
+    let service: StreamingService
     let kind: TMDBTitle.Kind
     let tmdbID: Int
     let title: String
+    var size: CGFloat = LogoMetrics.button
 
     @State private var isOpening = false
-    @State private var showNotInstalled = false
+    @State private var showFailure = false
 
     var body: some View {
         Button {
             Task { await open() }
         } label: {
-            HStack(spacing: 8) {
-                if isOpening {
-                    ProgressView()
-                } else {
-                    Image(systemName: "arrow.up.forward.app")
+            ServiceLogo(service: service, size: size)
+                .overlay {
+                    if isOpening {
+                        ProgressView().tint(.white)
+                    }
                 }
-                Text("Open in Netflix")
-            }
-            .font(.headline)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(StreamingService.netflix.color)
+        .buttonStyle(LogoButtonStyle(cornerRadius: size * 0.22))
         .disabled(isOpening)
-        .alert("Couldn't open Netflix", isPresented: $showNotInstalled) {
+        .accessibilityLabel("Open in \(service.name)")
+        .alert("Couldn't open \(service.name)", isPresented: $showFailure) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Netflix doesn't seem to be installed on this device.")
+            Text("\(service.name) doesn't seem to be installed on this device.")
         }
     }
 
     private func open() async {
         isOpening = true
         defer { isOpening = false }
-        let netflixID = await library.streaming.netflixID(kind: kind, tmdbID: tmdbID)
-        for url in NetflixLinks.candidates(netflixID: netflixID, title: title) {
+        let serviceID = await library.streaming.serviceID(service, kind: kind, tmdbID: tmdbID)
+        let urls = ServiceLinks.candidates(service, kind: kind, serviceID: serviceID, title: title, region: library.streaming.settings.region)
+        for url in urls {
             if await tryOpen(url) { return }
         }
-        showNotInstalled = true
+        showFailure = true
     }
 
     private func tryOpen(_ url: URL) async -> Bool {
@@ -99,44 +210,67 @@ struct OpenInNetflixButton: View {
     }
 }
 
-/// Badge and button on a Jellyfin film or show page when it's also on Netflix.
+/// "Watch on" and a logo button for each service the title is on.
+struct WatchOnRow: View {
+    let services: [StreamingService]
+    let kind: TMDBTitle.Kind
+    let tmdbID: Int
+    let title: String
+
+    var body: some View {
+        if !services.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Also streaming on")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: LogoMetrics.button * 0.3) {
+                        ForEach(services) { service in
+                            OpenInServiceButton(service: service, kind: kind, tmdbID: tmdbID, title: title)
+                        }
+                    }
+                    .padding(6)
+                }
+                #if os(tvOS)
+                .scrollClipDisabled()
+                #endif
+                JustWatchCredit()
+            }
+        }
+    }
+}
+
+/// Streaming logos on a Jellyfin film or show page, for the services it's also on.
 struct StreamingAvailabilityRow: View {
     @Environment(LibraryModel.self) private var library
     let item: BaseItemDto
 
-    @State private var match: (kind: TMDBTitle.Kind, tmdbID: Int)?
+    @State private var match: (kind: TMDBTitle.Kind, tmdbID: Int, services: [StreamingService])?
 
     var body: some View {
         Group {
             if let match {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 14) {
-                        StreamingBadge(service: .netflix, text: "Also on Netflix")
-                        OpenInNetflixButton(kind: match.kind, tmdbID: match.tmdbID, title: item.name ?? "")
-                    }
-                    JustWatchCredit()
-                }
+                WatchOnRow(services: match.services, kind: match.kind, tmdbID: match.tmdbID, title: item.name ?? "")
             }
         }
         .task(id: lookupKey) { await load() }
     }
 
-    /// Changes when the full item (with provider IDs) arrives, or the country changes.
+    /// Changes when the full item (with provider IDs) arrives, or the settings change.
     private var lookupKey: String {
         [item.id, item.providerID("Tmdb"), item.providerID("Imdb"), library.streaming.settings.region,
-         library.streaming.isEnabled ? "on" : "off"]
+         library.streaming.services.map(\.rawValue).joined(separator: ",")]
             .map { $0 ?? "-" }
             .joined(separator: "|")
     }
 
     private func load() async {
-        guard let result = await library.streaming.availability(for: item),
-              result.availability.includes(.netflix)
-        else {
+        guard let result = await library.streaming.availability(for: item) else {
             match = nil
             return
         }
-        match = (result.kind, result.tmdbID)
+        let services = result.availability.services.filter { library.streaming.services.contains($0) }
+        match = services.isEmpty ? nil : (result.kind, result.tmdbID, services)
     }
 }
 
@@ -180,7 +314,7 @@ struct StreamingTitleCard: View {
     }
 }
 
-/// Opens the Jellyfin page when you have the title, otherwise the Netflix title page.
+/// Opens the Jellyfin page when you have the title, otherwise the streaming title page.
 struct StreamingTitleLink: View {
     @Environment(LibraryModel.self) private var library
     let title: TMDBTitle
@@ -200,6 +334,7 @@ struct StreamingTitleLink: View {
 
 /// A titled horizontal row of streaming titles, laid out like the other rows.
 struct StreamingTitleRow: View {
+    let service: StreamingService
     let title: String
     let titles: [TMDBTitle]
 
@@ -207,8 +342,8 @@ struct StreamingTitleRow: View {
         if !titles.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
+                    ServiceLogo(service: service, size: LogoMetrics.small * 1.3)
                     Text(title).font(.title3.bold())
-                    StreamingBadge(service: .netflix, text: "Netflix")
                 }
                 .padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -228,7 +363,7 @@ struct StreamingTitleRow: View {
     }
 }
 
-/// The Netflix side of the Jellyfin | Netflix switch in Movies and TV Shows: Netflix's catalogue
+/// A service's side of the library switch in Movies and TV Shows: its catalogue
 /// in your country, paged, with titles you already have ticked or hidden.
 struct StreamingCatalogueGrid: View {
     @Environment(LibraryModel.self) private var library
@@ -336,9 +471,11 @@ struct StreamingCatalogueGrid: View {
 
 // MARK: Title page
 
-/// Page for a Netflix title that isn't in the Jellyfin library.
+/// Page for a streaming title that isn't in the Jellyfin library.
 struct StreamingTitleView: View {
+    @Environment(LibraryModel.self) private var library
     let title: TMDBTitle
+    @State private var services: [StreamingService]?
 
     #if os(tvOS)
     private let heroHeight: CGFloat = 620
@@ -366,14 +503,35 @@ struct StreamingTitleView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 18) {
-                    StreamingBadge(service: .netflix, text: "On Netflix · not in your library")
+                    Text("Not in your Jellyfin library")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     if let overview = title.overview, !overview.isEmpty {
                         Text(overview)
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
                     }
-                    OpenInNetflixButton(kind: title.kind, tmdbID: title.tmdbID, title: title.title)
-                    JustWatchCredit()
+                    if let services {
+                        if services.isEmpty {
+                            Text("Not on any of your streaming services right now.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Watch on")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: LogoMetrics.button * 0.3) {
+                                    ForEach(services) { service in
+                                        OpenInServiceButton(service: service, kind: title.kind, tmdbID: title.tmdbID, title: title.title)
+                                    }
+                                }
+                                .padding(6)
+                                JustWatchCredit()
+                            }
+                        }
+                    } else {
+                        ProgressView()
+                    }
                 }
                 .padding(.horizontal, DetailMetrics.margin)
             }
@@ -386,6 +544,10 @@ struct StreamingTitleView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .task {
+            let availability = await library.streaming.availability(kind: title.kind, tmdbID: title.tmdbID)
+            services = (availability?.services ?? []).filter { library.streaming.services.contains($0) }
+        }
     }
 
     private var facts: String {

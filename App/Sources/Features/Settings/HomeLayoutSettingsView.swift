@@ -66,7 +66,7 @@ struct HomeLayoutSettingsView: View {
         case .nextUp: "Next Up"
         case .favourites: "Favourites"
         case let .recentlyAdded(libraryID): "Recently Added in \(library.libraryName(id: libraryID))"
-        case .notInLibraryOnNetflix: "On Netflix, Not in Your Library"
+        case let .notInLibrary(service): "On \(service.name), Not in Your Library"
         }
     }
 }

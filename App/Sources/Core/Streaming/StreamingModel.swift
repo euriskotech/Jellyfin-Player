@@ -18,11 +18,17 @@ final class StreamingModel {
     }
 
     @ObservationIgnored private var availabilityCache: [String: (value: Availability, fetched: Date)] = [:]
-    @ObservationIgnored private var netflixIDCache: [String: String?] = [:]
+    @ObservationIgnored private var serviceIDCache: [String: String?] = [:]
+    /// Provider logo paths by TMDB provider ID, for the current country.
+    private(set) var logoPaths: [Int: String] = [:]
+    @ObservationIgnored private var logosRegion: String?
     /// Where-to-watch data changes daily at most, so a few hours is plenty.
     private let cacheLifetime: TimeInterval = 6 * 60 * 60
 
-    var isEnabled: Bool { settings.isEnabled && settings.effectiveKey != nil }
+    var isEnabled: Bool { settings.isEnabled && settings.effectiveKey != nil && !settings.services.isEmpty }
+
+    /// Services to show, or none when streaming is off.
+    var services: [StreamingService] { isEnabled ? settings.services : [] }
 
     var client: TMDBClient? {
         guard let key = settings.effectiveKey else { return nil }
@@ -60,23 +66,29 @@ final class StreamingModel {
         return availability
     }
 
-    /// Of these titles, the ones on the given service, keeping their order. Checks a few at a time.
-    func filter(_ titles: [TMDBTitle], on service: StreamingService) async -> [TMDBTitle] {
-        var available = Set<String>()
+    /// These titles grouped by the shown services they're on, keeping their order. Checks a few at a time.
+    func group(_ titles: [TMDBTitle]) async -> [StreamingService: [TMDBTitle]] {
+        var servicesByTitle: [String: [StreamingService]] = [:]
         for chunk in stride(from: 0, to: titles.count, by: 8).map({ Array(titles[$0..<min($0 + 8, titles.count)]) }) {
-            await withTaskGroup(of: (String, Bool).self) { group in
+            await withTaskGroup(of: (String, [StreamingService]).self) { group in
                 for title in chunk {
                     group.addTask {
                         let result = await self.availability(kind: title.kind, tmdbID: title.tmdbID)
-                        return (title.id, result?.includes(service) == true)
+                        return (title.id, result?.services ?? [])
                     }
                 }
-                for await (id, isAvailable) in group where isAvailable {
-                    available.insert(id)
+                for await (id, services) in group {
+                    servicesByTitle[id] = services
                 }
             }
         }
-        return titles.filter { available.contains($0.id) }
+        var grouped: [StreamingService: [TMDBTitle]] = [:]
+        for title in titles {
+            for service in servicesByTitle[title.id] ?? [] where settings.isShown(service) {
+                grouped[service, default: []].append(title)
+            }
+        }
+        return grouped
     }
 
     // MARK: Browsing
@@ -85,26 +97,46 @@ final class StreamingModel {
         guard let client else { throw TMDBError.noKey }
         return try await client.discover(
             kind: kind,
-            providerID: service.discoverProviderID,
+            providers: service.discoverProviders,
             region: settings.region,
             sort: sort,
             page: page
         )
     }
 
-    /// Films and shows a person is known for that are on the service.
-    func titles(forPersonTMDBID personID: Int, on service: StreamingService, limit: Int = 40) async -> [TMDBTitle] {
-        guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [] }
-        return await filter(Array(credits.prefix(limit)), on: service)
+    /// Films and shows a person is known for, grouped by the services they're on.
+    func titles(forPersonTMDBID personID: Int, limit: Int = 40) async -> [StreamingService: [TMDBTitle]] {
+        guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [:] }
+        return await group(Array(credits.prefix(limit)))
     }
 
-    // MARK: Netflix
+    // MARK: Logos and links
 
-    func netflixID(kind: TMDBTitle.Kind, tmdbID: Int) async -> String? {
-        let key = "\(kind.rawValue):\(tmdbID)"
-        if let cached = netflixIDCache[key] { return cached }
-        let id = await NetflixLinks.netflixID(kind: kind, tmdbID: tmdbID)
-        netflixIDCache[key] = id
+    /// The service's logo from TMDB, once loaded.
+    func logoURL(for service: StreamingService) -> URL? {
+        let path = logoPaths[service.primaryProviderID]
+            ?? service.providerIDs.lazy.compactMap { self.logoPaths[$0] }.first
+        return path.flatMap { URL(string: "https://image.tmdb.org/t/p/w154\($0)") }
+    }
+
+    /// Fetches provider logos once per country.
+    func loadLogos() async {
+        guard isEnabled, let client, logosRegion != settings.region else { return }
+        let region = settings.region
+        logosRegion = region
+        if let logos = try? await client.providerLogos(region: region) {
+            logoPaths = logos
+        } else {
+            logosRegion = nil
+        }
+    }
+
+    /// The service's own ID for a title, for opening its app right at it.
+    func serviceID(_ service: StreamingService, kind: TMDBTitle.Kind, tmdbID: Int) async -> String? {
+        let key = "\(service.rawValue):\(kind.rawValue):\(tmdbID)"
+        if let cached = serviceIDCache[key] { return cached }
+        let id = await ServiceLinks.serviceID(service, kind: kind, tmdbID: tmdbID)
+        serviceIDCache[key] = id
         return id
     }
 }

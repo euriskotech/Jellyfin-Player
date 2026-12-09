@@ -53,11 +53,16 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Used to connect to your Jellyfin server on your home network.
-        # Optional TMDB key from Config/Secrets.xcconfig, for Netflix availability.
+        # Optional TMDB key from Config/Secrets.xcconfig, for streaming availability.
         TMDBAPIKey: $(TMDB_API_KEY)
-        # Lets the app hand off to the Netflix app.
+        # Lets the app hand off to the streaming apps.
         LSApplicationQueriesSchemes:
           - nflx
+          - aiv
+          - disneyplus
+          - com.apple.tv
+          - hbomax
+          - pplus
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -95,8 +100,13 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Used to connect to your Jellyfin server on your home network.
-        # Optional TMDB key from Config/Secrets.xcconfig, for Netflix availability.
+        # Optional TMDB key from Config/Secrets.xcconfig, for streaming availability.
         TMDBAPIKey: $(TMDB_API_KEY)
-        # Lets the app hand off to the Netflix app.
+        # Lets the app hand off to the streaming apps.
         LSApplicationQueriesSchemes:
           - nflx
+          - aiv
+          - disneyplus
+          - com.apple.tv
+          - hbomax
+          - pplus

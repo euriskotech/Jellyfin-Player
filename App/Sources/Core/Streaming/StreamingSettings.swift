@@ -8,9 +8,25 @@ final class StreamingSettings {
     private let defaults = UserDefaults.standard
     private static let keychainKey = "tmdb-api-key"
 
-    /// Show streaming badges, the Jellyfin | Netflix switch and the Netflix rows.
+    /// Show streaming logos, the library switch and the streaming rows.
     var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: "streaming-enabled") }
+    }
+
+    /// Services turned off in Settings (stored this way round so new services start switched on).
+    var hiddenServices: Set<String> {
+        didSet { defaults.set(Array(hiddenServices), forKey: "streaming-hidden-services") }
+    }
+
+    /// The services to show, in the app's standard order.
+    var services: [StreamingService] {
+        StreamingService.allCases.filter { !hiddenServices.contains($0.rawValue) }
+    }
+
+    func isShown(_ service: StreamingService) -> Bool { !hiddenServices.contains(service.rawValue) }
+
+    func setShown(_ shown: Bool, _ service: StreamingService) {
+        if shown { hiddenServices.remove(service.rawValue) } else { hiddenServices.insert(service.rawValue) }
     }
 
     /// Two-letter country code for availability, e.g. "GB".
@@ -28,6 +44,7 @@ final class StreamingSettings {
 
     init() {
         isEnabled = defaults.object(forKey: "streaming-enabled") as? Bool ?? true
+        hiddenServices = Set(defaults.stringArray(forKey: "streaming-hidden-services") ?? [])
         region = defaults.string(forKey: "streaming-region") ?? Locale.current.region?.identifier ?? "GB"
         apiKey = Keychain.string(for: Self.keychainKey) ?? ""
     }

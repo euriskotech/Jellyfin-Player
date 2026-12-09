@@ -62,12 +62,14 @@ App/Resources               Asset catalog
 - Scrub previews use Jellyfin's trickplay images (enable "Trickplay image extraction" on the library in
   Jellyfin 10.9+). Without them, files that play directly get frames straight from the video instead.
 - Picture-based subtitles (PGS, VobSub) are burned in by the server, since AVPlayer can't draw them.
-- Netflix: with a free TMDB API key (Settings > Customise > Streaming, or `TMDB_API_KEY` in a git-ignored
-  `Config/Secrets.xcconfig`), film, show and person pages show "Also on Netflix" with an Open in Netflix
-  button, Movies and TV Shows get a Jellyfin | Netflix switch, and Home can show Netflix titles you don't have.
-  Availability is JustWatch data via TMDB for the chosen country, and can lag a day. Netflix has no public API,
-  so its title IDs come from Wikidata; on iPhone and iPad a title without one opens a Netflix search instead,
-  and on Apple TV the Netflix app opens at the title where it allows it, otherwise at its home screen.
+- Streaming services (Netflix, Prime Video, Disney+, Apple TV+, HBO Max, Paramount+): with a free TMDB API key
+  (Settings > Customise > Streaming Services, or `TMDB_API_KEY` in a git-ignored `Config/Secrets.xcconfig`),
+  film, show and person pages show the logo of each service a title is on (tap to open that app), Movies and
+  TV Shows get a switch with Jellyfin plus a logo per service, and Home gets a "Not in Your Library" row per
+  service. Availability is JustWatch data via TMDB for the chosen country, and can lag a day. The services have
+  no public APIs: title IDs for Netflix, Disney+ and Apple TV come from Wikidata, so those apps open at the
+  title when Wikidata knows it. Otherwise iPhone and iPad open the service's search for the title, and Apple TV
+  opens the app.
 
 - Access tokens are stored in the Keychain. Server and user names are stored in UserDefaults.
 - Plain `http://` servers on the local network are allowed, since that's how most home servers run.
