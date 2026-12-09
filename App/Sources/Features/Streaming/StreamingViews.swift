@@ -90,15 +90,13 @@ private struct LogoButtonLabel: View {
     }
 }
 
-/// "In library" tick for streaming titles you already have in Jellyfin.
+/// Jellyfin logo in the corner of streaming titles you already have in Jellyfin.
 struct InLibraryBadge: View {
     var body: some View {
-        Label("In Library", systemImage: "checkmark.circle.fill")
-            .labelStyle(.iconOnly)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, .tint)
-            .font(.title3)
+        JellyfinLogo(size: LogoMetrics.small * 1.15)
+            .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
             .padding(6)
+            .accessibilityLabel("In your Jellyfin library")
     }
 }
 
@@ -130,11 +128,7 @@ struct LibrarySourceSwitch: View {
                 Button {
                     selection = .jellyfin
                 } label: {
-                    Text("Jellyfin")
-                        .font(.headline)
-                        .padding(.horizontal, 16)
-                        .frame(height: LogoMetrics.picker)
-                        .background(Color.secondary.opacity(0.25), in: RoundedRectangle(cornerRadius: LogoMetrics.picker * 0.22, style: .continuous))
+                    JellyfinLogo(size: LogoMetrics.picker)
                 }
                 .buttonStyle(LogoButtonStyle(isSelected: selection == .jellyfin, cornerRadius: LogoMetrics.picker * 0.22))
 
@@ -210,7 +204,7 @@ struct OpenInServiceButton: View {
     }
 }
 
-/// "Watch on" and a logo button for each service the title is on.
+/// "Available on": the Jellyfin logo (it's in your library), then a logo button for each service the title is on.
 struct WatchOnRow: View {
     let services: [StreamingService]
     let kind: TMDBTitle.Kind
@@ -220,11 +214,13 @@ struct WatchOnRow: View {
     var body: some View {
         if !services.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Also streaming on")
+                Text("Available on")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: LogoMetrics.button * 0.3) {
+                        JellyfinLogo(size: LogoMetrics.button)
+                            .accessibilityLabel("In your Jellyfin library")
                         ForEach(services) { service in
                             OpenInServiceButton(service: service, kind: kind, tmdbID: tmdbID, title: title)
                         }
