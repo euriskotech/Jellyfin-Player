@@ -15,8 +15,18 @@ struct SearchView: View {
         !results.isEmpty || !appleResults.isEmpty || streamingResults.values.contains { !$0.isEmpty }
     }
 
+    #if os(iOS)
+    @FocusState private var fieldFocused: Bool
+    #endif
+
     var body: some View {
         ScrollView {
+            #if os(iOS)
+            searchField
+                .padding(.horizontal)
+                .padding(.top, query.isEmpty ? 40 : 12)
+                .animation(.easeInOut(duration: 0.2), value: query.isEmpty)
+            #endif
             if isSearching && !hasResults {
                 ProgressView().padding(.top, 60)
             } else if !hasResults && !isSearchingStreaming {
@@ -53,10 +63,55 @@ struct SearchView: View {
                 .padding(.vertical)
             }
         }
+        #if os(iOS)
+        .scrollDismissesKeyboard(.immediately)
+        .navigationTitle("Search")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
+        .onAppear { if query.isEmpty { fieldFocused = true } }
+        #else
         .navigationTitle("Search")
         .searchable(text: $query, prompt: "Films, shows and more")
+        #endif
         .task(id: query) { await search() }
     }
+
+    #if os(iOS)
+    /// A big search box in the middle of the page, rather than the small one in the corner of the bar.
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            TextField("Films, shows and more", text: $query)
+                .font(.title2)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($fieldFocused)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    fieldFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 60)
+        .background(.thinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(fieldFocused ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary.opacity(0.3)), lineWidth: fieldFocused ? 2 : 1))
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
 
     /// Runs shortly after typing stops; cancelled automatically when the text changes.
     private func search() async {

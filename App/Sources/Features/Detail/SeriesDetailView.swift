@@ -38,7 +38,14 @@ struct SeriesDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DetailMetrics.sectionSpacing) {
-                DetailHero(item: series) { StreamingAvailabilityRow(item: series) }
+                DetailHero(item: series) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        StreamingAvailabilityRow(item: series)
+                        Color.clear.frame(height: 0)
+                    }
+                    .alignmentGuide(.mediaBadges) { $0[.top] }
+                    .preference(key: MediaBadgesKey.self, value: MediaBadges.common(to: episodes))
+                }
 
                 VStack(alignment: .leading, spacing: 16) {
                     if !seasonOptions.isEmpty {
