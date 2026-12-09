@@ -12,7 +12,8 @@ struct LibraryService {
     }
 
     /// Fields the browsing screens need beyond the defaults.
-    static let listFields: [ItemFields] = [.primaryImageAspectRatio, .overview, .genres, .childCount]
+    /// Path is included so 3D files can be spotted by name when Jellyfin hasn't tagged them.
+    static let listFields: [ItemFields] = [.primaryImageAspectRatio, .overview, .genres, .childCount, .path]
 
     // MARK: Home
 
@@ -137,7 +138,8 @@ struct LibraryService {
         parameters.parentID = collection.id
         parameters.sortBy = [.productionYear, .premiereDate, .sortName]
         parameters.sortOrder = [.ascending]
-        parameters.fields = Self.listFields
+        // Versions and provider IDs let 3D copies and duplicates be found and left out.
+        parameters.fields = Self.listFields + [.providerIDs, .mediaSources]
         parameters.enableUserData = true
         return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
     }
@@ -164,7 +166,7 @@ struct LibraryService {
         var parameters = Paths.GetItemsParameters(userID: userID)
         parameters.isRecursive = true
         parameters.includeItemTypes = types
-        parameters.fields = [.providerIDs]
+        parameters.fields = [.providerIDs, .path]
         parameters.enableUserData = false
         parameters.enableImages = false
         return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
@@ -186,7 +188,8 @@ struct LibraryService {
         guard let seriesID = series.id ?? season.seriesID else { return [] }
         let parameters = Paths.GetEpisodesParameters(
             userID: userID,
-            fields: Self.listFields,
+            // Streams give the show page its picture and sound tags (4K, Dolby Vision…).
+            fields: Self.listFields + [.mediaStreams],
             seasonID: season.id,
             enableUserData: true
         )

@@ -27,6 +27,10 @@ struct DetailHero<Actions: View>: View {
     @Environment(\.artworkTheme) private var theme
     let item: BaseItemDto
     @ViewBuilder var actions: () -> Actions
+    @State private var badges: [String] = []
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -39,6 +43,34 @@ struct DetailHero<Actions: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear
                     .containerRelativeFrame(.vertical) { height, _ in height * DetailMetrics.textStartFraction }
+                HStack(alignment: .mediaBadges, spacing: 32) {
+                    textColumn
+                    if badgesOnRight {
+                        Spacer(minLength: 0)
+                        MediaBadgeRow(badges: badges, alignment: .trailing)
+                            .alignmentGuide(.mediaBadges) { $0[.top] }
+                            .shadow(color: .black.opacity(0.35), radius: 8)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DetailMetrics.margin)
+        }
+        .foregroundStyle(.white)
+        .onPreferenceChange(MediaBadgesKey.self) { badges = $0 }
+    }
+
+    /// Picture and sound tags sit to the right of the buttons when there's room, otherwise under them.
+    private var badgesOnRight: Bool {
+        guard !badges.isEmpty else { return false }
+        #if os(iOS)
+        return horizontalSizeClass == .regular
+        #else
+        return true
+        #endif
+    }
+
+    private var textColumn: some View {
                 VStack(alignment: .leading, spacing: 14) {
                     titleBlock
                     FactsLine(item: item)
@@ -57,14 +89,12 @@ struct DetailHero<Actions: View>: View {
                     }
                     actions()
                         .padding(.top, 6)
+                    if !badges.isEmpty && !badgesOnRight {
+                        MediaBadgeRow(badges: badges)
+                    }
                 }
                 .frame(maxWidth: DetailMetrics.textMaxWidth, alignment: .leading)
                 .shadow(color: .black.opacity(0.35), radius: 8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DetailMetrics.margin)
-        }
-        .foregroundStyle(.white)
     }
 
     /// Bottom fade into the page colour, plus a side fade so text stays readable over bright artwork.

@@ -7,6 +7,7 @@ struct AppleOwnedGrid: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.cardScale) private var scale
     @AppStorage("apple-owned-hide-in-jellyfin") private var hideInJellyfin = false
+    @Environment(PageScroller.self) private var pageScroller: PageScroller?
 
     private var apple: AppleLibrary { library.streaming.apple }
 
@@ -59,6 +60,7 @@ struct AppleOwnedGrid: View {
             }
             .padding()
         }
+        .pageScrolling(pageScroller)
         .task {
             await library.loadTMDBIndex(.movie)
             await library.streaming.matchAppleLibrary()

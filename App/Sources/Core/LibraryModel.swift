@@ -76,7 +76,23 @@ final class LibraryModel {
     /// This is the fix for 3D films showing up in collections.
     func filteredCollectionItems(_ collection: BaseItemDto) async throws -> [BaseItemDto] {
         let items = try await service.collectionItems(collection)
-        return try await removingHidden(items)
+        return Self.removingDuplicates(try await removingHidden(items))
+    }
+
+    /// The same film twice (say a 2D and a 3D copy in different libraries) keeps only the first.
+    static func removingDuplicates(_ items: [BaseItemDto]) -> [BaseItemDto] {
+        var seen = Set<String>()
+        return items.filter { item in
+            let key: String
+            if let tmdb = item.providerID("Tmdb") ?? item.providerID("Imdb") {
+                key = "\(item.type?.rawValue ?? "")|\(tmdb)"
+            } else if let name = item.name, let year = item.productionYear {
+                key = "\(item.type?.rawValue ?? "")|\(name.lowercased())|\(year)"
+            } else {
+                return true
+            }
+            return seen.insert(key).inserted
+        }
     }
 
     /// Drops items from excluded libraries, and 3D versions when that setting is on.

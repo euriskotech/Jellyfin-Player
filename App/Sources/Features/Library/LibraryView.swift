@@ -13,6 +13,10 @@ struct LibraryView: View {
     @State private var isLoading = false
     @State private var error: String?
     @State private var source: LibrarySource = .jellyfin
+    @State private var pageScroller = PageScroller()
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     private let pageSize = 60
 
@@ -37,13 +41,7 @@ struct LibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if streamingKind != nil || showAppleOwned {
-                LibrarySourceSwitch(
-                    services: streamingKind == nil ? [] : library.streaming.services,
-                    showAppleOwned: showAppleOwned,
-                    selection: $source
-                )
-            }
+            header
             switch source {
             case .jellyfin:
                 jellyfinGrid
@@ -58,7 +56,15 @@ struct LibraryView: View {
                 }
             }
         }
+        .environment(pageScroller)
+        #if os(iOS)
+        // The page draws its own title beside the service logos, so the bar stays slim.
         .navigationTitle(libraryItem.name ?? "Library")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
+        #endif
         .toolbar {
             if source == .jellyfin {
                 sortMenu
@@ -68,6 +74,67 @@ struct LibraryView: View {
         .task { if items.isEmpty { await reload() } }
     }
 
+    private var hasSourceSwitch: Bool { streamingKind != nil || showAppleOwned }
+
+    private var title: some View {
+        Text(libraryItem.name ?? "Library")
+            .font(.largeTitle.bold())
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private func sourceSwitch(padding: CGFloat) -> some View {
+        LibrarySourceSwitch(
+            services: streamingKind == nil ? [] : library.streaming.services,
+            showAppleOwned: showAppleOwned,
+            selection: $source,
+            horizontalPadding: padding
+        )
+    }
+
+    /// Title with the service logos beside it, and page up / down on the right.
+    /// On a phone the logos get their own line under the title.
+    @ViewBuilder private var header: some View {
+        if isCompact {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    title
+                    Spacer(minLength: 0)
+                    pageButtons
+                }
+                .padding(.horizontal)
+                .padding(.top, 4)
+                if hasSourceSwitch { sourceSwitch(padding: 16) }
+            }
+        } else {
+            HStack(spacing: 24) {
+                title
+                if hasSourceSwitch {
+                    sourceSwitch(padding: 0)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                pageButtons
+            }
+            .padding(.horizontal, DetailMetrics.margin)
+            .padding(.vertical, hasSourceSwitch ? 0 : 8)
+        }
+    }
+
+    @ViewBuilder private var pageButtons: some View {
+        #if os(iOS)
+        PageButtons(scroller: pageScroller)
+        #endif
+    }
+
+    private var isCompact: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
     private var jellyfinGrid: some View {
         LoadState(isLoading: isLoading, error: error, isEmpty: items.isEmpty, retry: reload) {
             ScrollView {
@@ -75,6 +142,7 @@ struct LibraryView: View {
                     if isLoading { ProgressView().padding() }
                 }
             }
+            .pageScrolling(pageScroller)
         }
     }
 

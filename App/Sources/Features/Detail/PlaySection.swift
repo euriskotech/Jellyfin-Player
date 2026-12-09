@@ -41,6 +41,11 @@ struct PlaySection: View {
         audioStreams.first { $0.index == selection.audioIndex }?.trackLabel ?? audioStreams.first?.trackLabel ?? "Default"
     }
 
+    /// "4K", "Dolby Vision", "Dolby Atmos"… for the chosen version and audio track.
+    private var badges: [String] {
+        MediaBadges.badges(source: selectedSource, streams: streams, audioIndex: selection.audioIndex)
+    }
+
     private var subtitleLabel: String {
         subtitleStreams.first { $0.index == selection.subtitleIndex }?.trackLabel ?? "Off"
     }
@@ -103,6 +108,8 @@ struct PlaySection: View {
                 Text(errorMessage).font(.callout).foregroundStyle(.red)
             }
         }
+        .alignmentGuide(.mediaBadges) { $0[.top] }
+        .preference(key: MediaBadgesKey.self, value: badges)
         .onAppear(perform: applyDefaults)
         .onChange(of: streams.compactMap(\.index)) { applyDefaults() }
         .onChange(of: mediaSourceID) { applyDefaults() }

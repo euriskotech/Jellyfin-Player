@@ -78,5 +78,27 @@ extension BaseItemDto {
 
     var isPlayed: Bool { userData?.isPlayed == true }
 
-    var is3D: Bool { video3DFormat != nil }
+    /// Jellyfin's 3D tag, or a 3D marker in the file or folder name ("3D", "HSBS", "Half-OU", "MVC"…),
+    /// since Jellyfin only sets the tag when the file name follows its exact naming rules.
+    var is3D: Bool {
+        if video3DFormat != nil { return true }
+        if mediaSources?.contains(where: { $0.video3DFormat != nil }) == true { return true }
+        guard type == .movie || type == .episode || type == .video else { return false }
+        let paths = [path] + (mediaSources ?? []).map(\.path)
+        return paths.compactMap { $0 }.contains { Self.pathLooks3D($0, title: name) }
+    }
+
+    private static let threeDMarker = try! NSRegularExpression(
+        pattern: #"(^|[\s._\-\[\(/\\])(3d|h-?sbs|h-?ou|h-?tab|half-?sbs|half-?ou|full-?sbs|full-?ou|sbs|mvc)([\s._\-\]\)/\\]|$)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Looks for a 3D marker in a path, ignoring the title itself so films like "Jackass 3D" don't count.
+    static func pathLooks3D(_ path: String, title: String?) -> Bool {
+        var text = path
+        if let title, !title.isEmpty {
+            text = text.replacingOccurrences(of: title, with: " ", options: .caseInsensitive)
+        }
+        return threeDMarker.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
 }

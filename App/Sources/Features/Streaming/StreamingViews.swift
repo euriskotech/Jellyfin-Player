@@ -150,6 +150,8 @@ struct LibrarySourceSwitch: View {
     let services: [StreamingService]
     var showAppleOwned = false
     @Binding var selection: LibrarySource
+    /// Inset at each end; zero when it sits in a row beside the page title.
+    var horizontalPadding: CGFloat = 16
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -183,7 +185,7 @@ struct LibrarySourceSwitch: View {
                     .buttonStyle(LogoButtonStyle(isSelected: selection == .service(service), cornerRadius: LogoMetrics.picker * 0.22))
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 12)
         }
         #if os(tvOS)
@@ -442,6 +444,7 @@ struct StreamingCatalogueGrid: View {
     /// 0 means all genres. Film and TV genres differ, so each kind remembers its own.
     @AppStorage private var genreID: Int
     @State private var genres: [TMDBGenre] = []
+    @Environment(PageScroller.self) private var pageScroller: PageScroller?
 
     init(service: StreamingService, kind: TMDBTitle.Kind) {
         self.service = service
@@ -484,6 +487,7 @@ struct StreamingCatalogueGrid: View {
                 JustWatchCredit().padding(.bottom)
             }
         }
+        .pageScrolling(pageScroller)
         .task(id: "\(sort.rawValue)|\(genreID)|\(period.rawValue)|\(library.streaming.settings.region)") { await reload() }
         .task {
             genres = await library.streaming.genres(kind: kind)
