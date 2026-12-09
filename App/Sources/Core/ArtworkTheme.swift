@@ -57,6 +57,12 @@ struct ArtworkTheme: Equatable {
         return .neutral
     }
 
+    /// Works out the theme from the average colour of an image, such as a small TMDB backdrop.
+    static func load(imageURL: URL?) async -> ArtworkTheme {
+        guard let imageURL, let rgb = await averageColour(imageAt: imageURL) else { return .neutral }
+        return ArtworkTheme(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
     /// The blur hash of the backdrop shown at the top of the page, else any backdrop or poster.
     private static func blurHash(for item: BaseItemDto) -> String? {
         let hashes = item.imageBlurHashes
@@ -142,7 +148,9 @@ extension EnvironmentValues {
 /// Paints a detail page in its artwork's colours: background, accent, and a dark colour scheme for legible text.
 struct ArtworkThemedPage: ViewModifier {
     @Environment(LibraryModel.self) private var library
-    let item: BaseItemDto
+    /// Changes when the artwork does, so the colours are worked out again.
+    let key: String
+    let load: @MainActor (LibraryModel) async -> ArtworkTheme
     @State private var theme = ArtworkTheme.neutral
 
     func body(content: Content) -> some View {
@@ -157,22 +165,28 @@ struct ArtworkThemedPage: ViewModifier {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             #endif
-            .task(id: themeKey) {
-                let loaded = await ArtworkTheme.load(for: item, client: library.client)
+            .task(id: key) {
+                let loaded = await load(library)
                 withAnimation(.easeInOut(duration: 0.4)) { theme = loaded }
             }
-    }
-
-    /// Reload when the artwork changes, such as when the full item arrives with its blur hashes.
-    private var themeKey: String {
-        [item.id, item.backdropImageTags?.first, item.parentBackdropImageTags?.first, item.imageBlurHashes == nil ? "0" : "1"]
-            .map { $0 ?? "-" }
-            .joined(separator: "|")
     }
 }
 
 extension View {
     func artworkThemed(by item: BaseItemDto) -> some View {
-        modifier(ArtworkThemedPage(item: item))
+        // Reload when the artwork changes, such as when the full item arrives with its blur hashes.
+        let key = [item.id, item.backdropImageTags?.first, item.parentBackdropImageTags?.first, item.imageBlurHashes == nil ? "0" : "1"]
+            .map { $0 ?? "-" }
+            .joined(separator: "|")
+        return modifier(ArtworkThemedPage(key: key) { library in
+            await ArtworkTheme.load(for: item, client: library.client)
+        })
+    }
+
+    /// Colours a page from any image, for titles that aren't in Jellyfin.
+    func artworkThemed(imageURL: URL?) -> some View {
+        modifier(ArtworkThemedPage(key: imageURL?.absoluteString ?? "-") { _ in
+            await ArtworkTheme.load(imageURL: imageURL)
+        })
     }
 }

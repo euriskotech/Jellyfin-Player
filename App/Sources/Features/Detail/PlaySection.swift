@@ -155,7 +155,7 @@ struct PlaySection: View {
 }
 
 /// "2h 24m · Ends at 1:34 am" beside the play button, or the time left when resuming.
-private struct RunningTime: View {
+struct RunningTime: View {
     let total: Double
     var watched: Double?
 
