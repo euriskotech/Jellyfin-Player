@@ -63,12 +63,11 @@ final class AppleLibrary {
     private static var matchesURL: URL { folder.appendingPathComponent("matches.json") }
 
     private func load() {
-        if let data = try? Data(contentsOf: Self.importedURL), let text = String(data: data, encoding: .utf8) {
+        if let data = try? Data(contentsOf: Self.importedURL), let text = Self.decode(data) {
             films = Self.parse(text)
             source = .imported
-        } else if let url = Bundle.main.url(forResource: "AppleOwnedFilms", withExtension: "csv"),
-                  let text = try? String(contentsOf: url, encoding: .utf8) {
-            films = Self.parse(text)
+        } else if let builtIn = Self.builtInFilms() {
+            films = builtIn
             source = .builtIn
         }
         if let data = try? Data(contentsOf: Self.matchesURL),
@@ -78,13 +77,27 @@ final class AppleLibrary {
         rebuildIndex()
     }
 
+    /// The list built into the app from Config/AppleOwned/. Any CSV there with a "title" column counts,
+    /// whatever it's called, preferring AppleOwnedFilms.csv.
+    private static func builtInFilms() -> [AppleOwnedFilm]? {
+        var urls = Bundle.main.urls(forResourcesWithExtension: "csv", subdirectory: nil) ?? []
+        urls += Bundle.main.urls(forResourcesWithExtension: "csv", subdirectory: "AppleOwned") ?? []
+        let preferred = urls.filter { $0.deletingPathExtension().lastPathComponent == "AppleOwnedFilms" }
+        for url in preferred + urls.filter({ !preferred.contains($0) }) {
+            guard let data = try? Data(contentsOf: url), let text = decode(data) else { continue }
+            let films = parse(text)
+            if !films.isEmpty { return films }
+        }
+        return nil
+    }
+
     /// Replaces the list with a CSV file the user picked. Returns how many films it held.
     @discardableResult
     func importCSV(from url: URL) throws -> Int {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
-        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        guard let text = Self.decode(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         let parsed = Self.parse(text)
         guard !parsed.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         try data.write(to: Self.importedURL, options: .atomic)
@@ -168,6 +181,16 @@ final class AppleLibrary {
 
     // MARK: Text helpers
 
+    /// Spreadsheet apps save CSVs as UTF-8 (often with a byte-order mark), UTF-16 or Mac Roman.
+    nonisolated static func decode(_ data: Data) -> String? {
+        for encoding in [String.Encoding.utf8, .utf16, .macOSRoman] {
+            if let text = String(data: data, encoding: encoding) {
+                return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+            }
+        }
+        return nil
+    }
+
     /// Lowercased letters and digits only, with "&" read as "and".
     nonisolated static func normalise(_ title: String) -> String {
         title.lowercased()
@@ -221,7 +244,7 @@ final class AppleLibrary {
         row.append(field)
         if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
 
-        guard let header = rows.first?.map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }),
+        guard let header = rows.first?.map({ $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}"))).lowercased() }),
               let titleColumn = header.firstIndex(of: "title")
         else { return [] }
         let runtimeColumn = header.firstIndex(of: "runtime_min")
