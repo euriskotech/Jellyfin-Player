@@ -8,6 +8,7 @@ struct ItemDetailView: View {
     @State private var item: BaseItemDto
     @State private var selectedSourceID: String?
     @State private var extras: [BaseItemDto] = []
+    @State private var trailer: Trailer?
 
     init(item: BaseItemDto) {
         _item = State(initialValue: item)
@@ -35,7 +36,7 @@ struct ItemDetailView: View {
                                     .padding(.horizontal, -DetailMetrics.margin)
                             }
                         }
-                        PlaySection(item: item, mediaSourceID: selectedSourceID, onPlaybackFinished: refresh)
+                        PlaySection(item: item, mediaSourceID: selectedSourceID, trailer: trailer, onPlaybackFinished: refresh)
 
                         if item.type == .movie {
                             StreamingAvailabilityRow(item: item)
@@ -77,6 +78,7 @@ struct ItemDetailView: View {
         await refresh()
         if item.type == .movie {
             extras = await library.service.extras(for: item)
+            trailer = await TrailerFinder.trailer(for: item, extras: extras, library: library)
         }
     }
 

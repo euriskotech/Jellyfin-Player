@@ -14,6 +14,7 @@ struct SeriesDetailView: View {
     @State private var episodes: [BaseItemDto] = []
     @State private var isLoadingEpisodes = false
     @State private var extras: [BaseItemDto] = []
+    @State private var trailer: Trailer?
 
     init(item: BaseItemDto) {
         if item.type == .season {
@@ -40,6 +41,9 @@ struct SeriesDetailView: View {
             VStack(alignment: .leading, spacing: DetailMetrics.sectionSpacing) {
                 DetailHero(item: series) {
                     VStack(alignment: .leading, spacing: 0) {
+                        if let trailer {
+                            TrailerButton(trailer: trailer).padding(.bottom, 16)
+                        }
                         StreamingAvailabilityRow(item: series)
                         Color.clear.frame(height: 0)
                     }
@@ -84,6 +88,7 @@ struct SeriesDetailView: View {
             ?? seasons.first(where: { ($0.userData?.unplayedItemCount ?? 0) > 0 })?.id
             ?? seasons.first?.id
         extras = await library.service.extras(for: series)
+        trailer = await TrailerFinder.trailer(for: series, extras: extras, library: library)
     }
 
     private func loadEpisodes() async {

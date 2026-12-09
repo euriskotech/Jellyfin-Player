@@ -136,6 +136,26 @@ final class StreamingModel {
         return details
     }
 
+    @ObservationIgnored private var trailerCache: [String: String?] = [:]
+
+    /// The YouTube ID of a title's trailer on TMDB. Needs only a TMDB key.
+    func trailerYouTubeID(kind: TMDBTitle.Kind, tmdbID: Int) async -> String? {
+        let key = "\(kind.rawValue):\(tmdbID)"
+        if let cached = trailerCache[key] { return cached }
+        guard let client, let id = try? await client.trailerYouTubeID(kind: kind, id: tmdbID) else { return nil }
+        trailerCache[key] = id
+        return id
+    }
+
+    /// The TMDB ID for a Jellyfin film or show, looked up by IMDb ID when Jellyfin has no TMDB ID.
+    func tmdbID(for item: BaseItemDto) async -> Int? {
+        if let id = item.tmdbID { return id }
+        guard let client, let kind = item.tmdbKind, let imdb = item.providerID("Imdb"),
+              let found = try? await client.find(imdbID: imdb), found.kind == kind
+        else { return nil }
+        return found.id
+    }
+
     /// Films and shows a person is known for, grouped by the services they're on.
     func titles(forPersonTMDBID personID: Int, limit: Int = 40) async -> [StreamingService: [TMDBTitle]] {
         guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [:] }

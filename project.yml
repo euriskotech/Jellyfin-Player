@@ -68,6 +68,7 @@ targets:
           - com.apple.tv
           - hbomax
           - pplus
+          - youtube
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -120,3 +121,4 @@ targets:
           - com.apple.tv
           - hbomax
           - pplus
+          - youtube

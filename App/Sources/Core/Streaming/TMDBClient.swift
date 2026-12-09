@@ -544,6 +544,33 @@ struct TMDBClient: Sendable {
         )
     }
 
+    /// The YouTube ID of a title's best trailer: an official trailer in the app's language, then in English,
+    /// then any trailer, then a teaser.
+    func trailerYouTubeID(kind: TMDBTitle.Kind, id: Int) async throws -> String? {
+        struct Video: Decodable {
+            let key: String
+            let site: String?
+            let type: String?
+            let official: Bool?
+            let iso6391: String?
+            let size: Int?
+        }
+        struct Response: Decodable { let results: [Video] }
+        let languageCode = String(language.prefix(2))
+        let response: Response = try await get("/\(kind.rawValue)/\(id)/videos", query: [
+            "include_video_language": "\(languageCode),en,null",
+        ])
+        let typeRank: [String: Int] = ["Trailer": 0, "Teaser": 1]
+        func languageRank(_ code: String?) -> Int { code == languageCode ? 0 : code == "en" ? 1 : 2 }
+        return response.results
+            .filter { $0.site == "YouTube" && typeRank[$0.type ?? ""] != nil }
+            .sorted {
+                (typeRank[$0.type ?? ""]!, $0.official == true ? 0 : 1, languageRank($0.iso6391), -($0.size ?? 0))
+                    < (typeRank[$1.type ?? ""]!, $1.official == true ? 0 : 1, languageRank($1.iso6391), -($1.size ?? 0))
+            }
+            .first?.key
+    }
+
     /// Checks the key with a cheap request.
     func validate() async throws {
         struct Configuration: Decodable {}

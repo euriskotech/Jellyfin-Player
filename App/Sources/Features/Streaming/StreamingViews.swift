@@ -686,13 +686,15 @@ struct StreamingTitleView: View {
 
     @ViewBuilder private var actions: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if owned {
-                HStack(spacing: 16) {
+            HStack(spacing: 16) {
+                if owned {
                     OpenInServiceButton(service: .appleTV, kind: title.kind, tmdbID: title.tmdbID, title: title.title,
                                         ownedOnApple: true, asPlayButton: true)
-                    if let minutes = details?.runtimeMinutes {
-                        RunningTime(total: Double(minutes * 60))
-                    }
+                }
+                TrailerButtonLoader(load: { await TrailerFinder.trailer(kind: title.kind, tmdbID: title.tmdbID, library: library) },
+                                    id: title.id)
+                if owned, let minutes = details?.runtimeMinutes {
+                    RunningTime(total: Double(minutes * 60))
                 }
             }
 
