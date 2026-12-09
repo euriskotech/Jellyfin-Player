@@ -112,6 +112,12 @@ final class StreamingModel {
         return await group(Array(credits.prefix(limit)))
     }
 
+    /// Searches TMDB and groups the top films and shows by the services they're on.
+    func search(_ term: String, limit: Int = 20) async -> [StreamingService: [TMDBTitle]] {
+        guard isEnabled, let client, let results = try? await client.searchMulti(term) else { return [:] }
+        return await group(Array(results.prefix(limit)))
+    }
+
     /// Matches any not-yet-matched owned Apple films on TMDB. Needs a TMDB key.
     func matchAppleLibrary() async {
         guard let client else { return }

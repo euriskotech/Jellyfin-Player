@@ -1,23 +1,56 @@
 import JellyfinAPI
 import SwiftUI
 
+/// Searches Jellyfin, films owned on Apple, and every streaming service shown, in one go.
 struct SearchView: View {
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
     @State private var results: [BaseItemDto] = []
+    @State private var appleResults: [AppleOwnedFilm] = []
+    @State private var streamingResults: [StreamingService: [TMDBTitle]] = [:]
     @State private var isSearching = false
+    @State private var isSearchingStreaming = false
+
+    private var hasResults: Bool {
+        !results.isEmpty || !appleResults.isEmpty || streamingResults.values.contains { !$0.isEmpty }
+    }
 
     var body: some View {
         ScrollView {
-            if isSearching && results.isEmpty {
+            if isSearching && !hasResults {
                 ProgressView().padding(.top, 60)
-            } else if results.isEmpty {
-                Text(query.isEmpty ? "Search for films, shows, episodes and collections." : "No results for \u{201C}\(query)\u{201D}.")
+            } else if !hasResults && !isSearchingStreaming {
+                Text(query.isEmpty ? "Search Jellyfin, your Apple purchases and your streaming services." : "No results for \u{201C}\(query)\u{201D}.")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     .padding(.top, 60)
                     .frame(maxWidth: .infinity)
             } else {
-                PosterGrid(items: results)
+                VStack(alignment: .leading, spacing: 28) {
+                    if !results.isEmpty {
+                        SearchSection(title: "Jellyfin") { JellyfinLogo(size: LogoMetrics.small * 1.3) } content: {
+                            ItemRowContent(items: results)
+                        }
+                    }
+                    if !appleResults.isEmpty {
+                        SearchSection(title: "Owned on Apple") { AppleOwnedLogo(size: LogoMetrics.small * 1.3) } content: {
+                            AppleOwnedRowContent(films: appleResults)
+                        }
+                    }
+                    ForEach(library.streaming.services.filter { streamingResults[$0]?.isEmpty == false }) { service in
+                        StreamingTitleRow(service: service, title: service.name, titles: streamingResults[service] ?? [])
+                    }
+                    if isSearchingStreaming {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Checking streaming services\u{2026}").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal)
+                    } else if streamingResults.values.contains(where: { !$0.isEmpty }) {
+                        JustWatchCredit().padding(.horizontal)
+                    }
+                }
+                .padding(.vertical)
             }
         }
         .navigationTitle("Search")
@@ -30,6 +63,8 @@ struct SearchView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         guard term.count >= 2 else {
             results = []
+            appleResults = []
+            streamingResults = [:]
             return
         }
         try? await Task.sleep(for: .milliseconds(350))
@@ -37,8 +72,80 @@ struct SearchView: View {
 
         isSearching = true
         defer { isSearching = false }
+        appleResults = library.streaming.apple.search(term)
         let found = (try? await library.service.search(term)) ?? []
         guard !Task.isCancelled else { return }
         results = (try? await library.removingHidden(found)) ?? found
+
+        // Streaming is slower (a where-to-watch check per title), so it fills in afterwards.
+        guard library.streaming.isEnabled else {
+            streamingResults = [:]
+            return
+        }
+        isSearchingStreaming = true
+        defer { isSearchingStreaming = false }
+        await library.streaming.loadLogos()
+        await library.loadTMDBIndex(.movie)
+        await library.loadTMDBIndex(.tv)
+        let streaming = await library.streaming.search(term)
+        guard !Task.isCancelled else { return }
+        streamingResults = streaming
+    }
+}
+
+/// A search result group: logo and title, then a horizontal row.
+private struct SearchSection<Logo: View, Content: View>: View {
+    let title: String
+    @ViewBuilder var logo: () -> Logo
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                logo()
+                Text(title).font(.title3.bold())
+            }
+            .padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                content()
+                    .padding(.horizontal)
+                    #if os(tvOS)
+                    .padding(.vertical, 30)
+                    #endif
+            }
+            #if os(tvOS)
+            .scrollClipDisabled()
+            #endif
+        }
+    }
+}
+
+private struct ItemRowContent: View {
+    let items: [BaseItemDto]
+
+    var body: some View {
+        LazyHStack(alignment: .top, spacing: CardMetrics.rowSpacing) {
+            ForEach(items) { item in
+                NavigationLink(value: item) { PosterCard(item: item) }
+                    .cardButtonStyle()
+            }
+        }
+    }
+}
+
+private struct AppleOwnedRowContent: View {
+    @Environment(LibraryModel.self) private var library
+    let films: [AppleOwnedFilm]
+
+    var body: some View {
+        LazyHStack(alignment: .top, spacing: CardMetrics.rowSpacing) {
+            ForEach(films) { film in
+                if let match = library.streaming.apple.match(for: film) {
+                    StreamingTitleLink(title: match)
+                } else {
+                    UnmatchedAppleFilmButton(film: film, width: CardMetrics.posterWidth)
+                }
+            }
+        }
     }
 }

@@ -287,6 +287,41 @@ struct TMDBClient: Sendable {
         return response.results.compactMap { $0.title(kind: .movie) }
     }
 
+    /// Films and shows matching a search, best match first (people and others left out).
+    func searchMulti(_ query: String) async throws -> [TMDBTitle] {
+        struct Result: Decodable {
+            let id: Int
+            let mediaType: String?
+            let title: String?
+            let name: String?
+            let overview: String?
+            let posterPath: String?
+            let backdropPath: String?
+            let releaseDate: String?
+            let firstAirDate: String?
+            let voteAverage: Double?
+            let popularity: Double?
+        }
+        struct Response: Decodable { let results: [Result] }
+        let response: Response = try await get("/search/multi", query: ["query": query, "include_adult": "false"])
+        return response.results.compactMap { result in
+            guard let kind = result.mediaType.flatMap(TMDBTitle.Kind.init(rawValue:)),
+                  let name = result.title ?? result.name
+            else { return nil }
+            return TMDBTitle(
+                kind: kind,
+                tmdbID: result.id,
+                title: name,
+                overview: result.overview,
+                posterPath: result.posterPath,
+                backdropPath: result.backdropPath,
+                date: (result.releaseDate ?? result.firstAirDate).flatMap { $0.isEmpty ? nil : $0 },
+                rating: result.voteAverage,
+                popularity: result.popularity
+            )
+        }
+    }
+
     /// A film's running time in minutes.
     func movieRuntime(id: Int) async throws -> Int? {
         struct Details: Decodable { let runtime: Int? }

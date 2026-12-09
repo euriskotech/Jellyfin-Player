@@ -67,13 +67,14 @@ struct AppleOwnedGrid: View {
 }
 
 /// A film TMDB couldn't place: its title on gold, opening an Apple TV search.
-private struct UnmatchedAppleFilmButton: View {
+struct UnmatchedAppleFilmButton: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.openURL) private var openURL
     @Environment(\.cardScale) private var scale
     let film: AppleOwnedFilm
+    var width: CGFloat = CardMetrics.gridMinimum
 
-    private var size: CGFloat { CardMetrics.gridMinimum * scale }
+    private var size: CGFloat { width * scale }
 
     var body: some View {
         Button {

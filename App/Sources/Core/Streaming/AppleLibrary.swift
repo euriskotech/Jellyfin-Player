@@ -39,6 +39,13 @@ final class AppleLibrary {
 
     func match(for film: AppleOwnedFilm) -> TMDBTitle? { matches[film.id] ?? nil }
 
+    /// Owned films whose title contains the search term (ignoring case, accents and punctuation).
+    func search(_ term: String) -> [AppleOwnedFilm] {
+        let wanted = Self.normalise(term)
+        guard !wanted.isEmpty else { return [] }
+        return films.filter { Self.normalise($0.title).contains(wanted) }
+    }
+
     func isOwned(tmdbID: Int) -> Bool { ownedTMDBIDs.contains(tmdbID) }
 
     func isOwned(_ title: TMDBTitle) -> Bool { title.kind == .movie && isOwned(tmdbID: title.tmdbID) }
