@@ -70,6 +70,22 @@ struct LibraryService {
         return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
     }
 
+    /// A random handful of films and shows from one library, with artwork for the Random Picks carousel.
+    /// Versions and provider IDs come too, so 3D copies can be spotted and Apple duplicates left out.
+    func randomItems(in library: BaseItemDto, limit: Int = 24) async throws -> [BaseItemDto] {
+        var parameters = Paths.GetItemsParameters(userID: userID)
+        parameters.parentID = library.id
+        parameters.isRecursive = true
+        parameters.includeItemTypes = [.movie, .series]
+        parameters.sortBy = [.random]
+        parameters.limit = limit
+        parameters.fields = Self.listFields + [.providerIDs, .mediaSources]
+        parameters.enableUserData = true
+        parameters.imageTypeLimit = 1
+        parameters.enableImageTypes = [.backdrop, .primary, .thumb, .logo]
+        return try await client.send(Paths.getItems(parameters: parameters)).value.items ?? []
+    }
+
     // MARK: Libraries
 
     enum Sort: String, CaseIterable, Identifiable {

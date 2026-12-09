@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var favourites: [BaseItemDto] = []
     @State private var recentlyAdded: [String: [BaseItemDto]] = [:]
     @State private var streamingPicks: [StreamingService: [TMDBTitle]] = [:]
+    @State private var randomPicks: [RandomPick] = []
+    @State private var isLoadingRandomPicks = false
     @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var error: String?
@@ -36,6 +38,10 @@ struct HomeView: View {
     @ViewBuilder
     private func row(for section: HomeSection) -> some View {
         switch section {
+        case .randomPicks:
+            RandomPicksCarousel(picks: randomPicks, isLoading: isLoadingRandomPicks) {
+                Task { await loadRandomPicks() }
+            }
         case .libraries:
             LibrariesRow(libraries: library.homeLibraries)
         case .continueWatching:
@@ -81,6 +87,10 @@ struct HomeView: View {
         recentlyAdded = latest
         hasLoaded = true
 
+        if sections.contains(.randomPicks) {
+            await loadRandomPicks()
+        }
+
         let streamingServices = sections.compactMap { section -> StreamingService? in
             if case let .notInLibrary(service) = section { return service }
             return nil
@@ -96,6 +106,14 @@ struct HomeView: View {
             }
             streamingPicks = picks
         }
+    }
+
+    /// A fresh shuffle for the Random Picks carousel. Pull to refresh or the shuffle button deals again.
+    private func loadRandomPicks() async {
+        guard !isLoadingRandomPicks else { return }
+        isLoadingRandomPicks = true
+        defer { isLoadingRandomPicks = false }
+        randomPicks = await library.randomPicks()
     }
 
     /// Popular films and shows on a service that aren't in the library, alternating.
