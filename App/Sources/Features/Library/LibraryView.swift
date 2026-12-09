@@ -30,14 +30,25 @@ struct LibraryView: View {
         }
     }
 
+    /// Movies libraries get an "Owned on Apple" tab once a list of Apple purchases is loaded.
+    private var showAppleOwned: Bool {
+        libraryItem.collectionType == .movies && !library.streaming.apple.films.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if streamingKind != nil {
-                LibrarySourceSwitch(services: library.streaming.services, selection: $source)
+            if streamingKind != nil || showAppleOwned {
+                LibrarySourceSwitch(
+                    services: streamingKind == nil ? [] : library.streaming.services,
+                    showAppleOwned: showAppleOwned,
+                    selection: $source
+                )
             }
             switch source {
             case .jellyfin:
                 jellyfinGrid
+            case .appleOwned:
+                if showAppleOwned { AppleOwnedGrid() } else { jellyfinGrid }
             case let .service(service):
                 if let streamingKind, library.streaming.services.contains(service) {
                     StreamingCatalogueGrid(service: service, kind: streamingKind)

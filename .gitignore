@@ -16,3 +16,4 @@ App/Info-*.plist
 
 # Local secrets (TMDB key)
 Config/Secrets.xcconfig
+Config/AppleOwned/

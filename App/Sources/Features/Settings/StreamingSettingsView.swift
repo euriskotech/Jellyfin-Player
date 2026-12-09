@@ -1,10 +1,13 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings > Customise > Streaming: the TMDB key, country, and which services to show.
 struct StreamingSettingsView: View {
     @Environment(LibraryModel.self) private var library
     @State private var testResult: String?
     @State private var isTesting = false
+    @State private var isImporting = false
+    @State private var importMessage: String?
 
     var body: some View {
         @Bindable var settings = library.streaming.settings
@@ -65,8 +68,54 @@ struct StreamingSettingsView: View {
                     Text("Where-to-watch data comes from JustWatch through TMDB, which needs a free API key: sign up at themoviedb.org, then Settings > API. To avoid typing it on Apple TV, put it in Config/Secrets.xcconfig before building.")
                 }
             }
+
+            appleOwnedSection
         }
         .navigationTitle("Streaming")
+        #if os(iOS)
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            switch result {
+            case let .success(url):
+                do {
+                    let count = try library.streaming.apple.importCSV(from: url)
+                    importMessage = "Imported \(count) films."
+                    Task { await library.streaming.matchAppleLibrary() }
+                } catch {
+                    importMessage = "Couldn't read that file. It needs a header row with a \u{201C}title\u{201D} column."
+                }
+            case let .failure(error):
+                importMessage = error.localizedDescription
+            }
+        }
+        #endif
+    }
+
+    private var appleOwnedSection: some View {
+        let apple = library.streaming.apple
+        return Section {
+            HStack(spacing: 12) {
+                AppleOwnedLogo(size: LogoMetrics.small * 1.2)
+                if apple.films.isEmpty {
+                    Text("No list loaded")
+                } else {
+                    Text("\(apple.films.count) films, \(apple.matchedCount) matched")
+                }
+                if apple.isMatching { Spacer(); ProgressView() }
+            }
+            #if os(iOS)
+            Button("Import List (CSV)\u{2026}") { isImporting = true }
+            #endif
+            if apple.source == .imported {
+                Button("Remove Imported List", role: .destructive) { apple.removeImported() }
+            }
+            if let importMessage {
+                Text(importMessage).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Owned on Apple")
+        } footer: {
+            Text("Films you've bought on Apple get their own gold Apple tab in Movies and a gold Apple button that plays them in the Apple TV app. Apple doesn't let other apps read purchases, so this uses an exported list (title, runtime_min, director, genre). On Apple TV, put it at Config/AppleOwned/AppleOwnedFilms.csv before building; it's kept out of git.")
+        }
     }
 
     private func test() async {

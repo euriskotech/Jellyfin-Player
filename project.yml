@@ -31,6 +31,11 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      # Optional list of films owned on Apple, Config/AppleOwned/AppleOwnedFilms.csv (git-ignored, see README).
+      - path: Config/AppleOwned
+        type: group
+        optional: true
+        buildPhase: resources
     dependencies:
       - package: JellyfinAPI
     settings:
@@ -80,6 +85,11 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      # Optional list of films owned on Apple, Config/AppleOwned/AppleOwnedFilms.csv (git-ignored, see README).
+      - path: Config/AppleOwned
+        type: group
+        optional: true
+        buildPhase: resources
     dependencies:
       - package: JellyfinAPI
     settings:

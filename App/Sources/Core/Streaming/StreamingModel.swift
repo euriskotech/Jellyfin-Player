@@ -7,6 +7,8 @@ import Observation
 @Observable
 final class StreamingModel {
     let settings = StreamingSettings()
+    /// Films owned on Apple (iTunes / Apple TV app purchases), kept apart from Apple TV+.
+    let apple = AppleLibrary()
 
     /// What's available for a title in the chosen country.
     struct Availability: Equatable {
@@ -108,6 +110,12 @@ final class StreamingModel {
     func titles(forPersonTMDBID personID: Int, limit: Int = 40) async -> [StreamingService: [TMDBTitle]] {
         guard isEnabled, let client, let credits = try? await client.credits(personID: personID) else { return [:] }
         return await group(Array(credits.prefix(limit)))
+    }
+
+    /// Matches any not-yet-matched owned Apple films on TMDB. Needs a TMDB key.
+    func matchAppleLibrary() async {
+        guard let client else { return }
+        await apple.matchAll(using: client)
     }
 
     // MARK: Logos and links

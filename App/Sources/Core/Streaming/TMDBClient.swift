@@ -1,8 +1,8 @@
 import Foundation
 
 /// A film or show as TMDB describes it, used for titles that may not be in the Jellyfin library.
-struct TMDBTitle: Identifiable, Hashable {
-    enum Kind: String, Hashable {
+struct TMDBTitle: Identifiable, Hashable, Codable {
+    enum Kind: String, Hashable, Codable {
         case movie, tv
     }
 
@@ -277,6 +277,21 @@ struct TMDBClient: Sendable {
             if seen.insert(title.id).inserted { titles.append(title) }
         }
         return titles.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
+    }
+
+    /// Films matching a title, best match first.
+    func searchMovies(_ query: String, year: Int? = nil) async throws -> [TMDBTitle] {
+        var parameters = ["query": query, "include_adult": "false"]
+        if let year { parameters["year"] = String(year) }
+        let response: RawPage = try await get("/search/movie", query: parameters)
+        return response.results.compactMap { $0.title(kind: .movie) }
+    }
+
+    /// A film's running time in minutes.
+    func movieRuntime(id: Int) async throws -> Int? {
+        struct Details: Decodable { let runtime: Int? }
+        let details: Details = try await get("/movie/\(id)")
+        return details.runtime
     }
 
     /// Checks the key with a cheap request.
