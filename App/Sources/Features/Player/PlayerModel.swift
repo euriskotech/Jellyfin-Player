@@ -8,6 +8,16 @@ struct PlayerChapter: Identifiable, Hashable {
     var id: Double { start }
 }
 
+/// Shown over the video when a stream fails or won't start, instead of an endless spinner.
+struct PlayerProblem: Equatable {
+    var title: String
+    var detail: String
+    /// e.g. "Try with server conversion". Nil when there's nothing else to try.
+    var retryLabel: String?
+    /// Stalls can still recover by themselves; failures can't.
+    var canKeepWaiting: Bool
+}
+
 struct PlayerTrackOption: Identifiable, Hashable {
     let id: Int
     let name: String
@@ -47,6 +57,20 @@ final class PlayerModel {
     private(set) var bufferedTime: Double = 0
     private(set) var isPlaying = false
     private(set) var isBuffering = true
+    /// True until the stream is ready and playing has been asked for, so the spinner shows while it loads.
+    private(set) var isLoadingStream = true
+
+    var problem: PlayerProblem? {
+        didSet {
+            guard (problem == nil) != (oldValue == nil) else { return }
+            if problem != nil {
+                actionsActive = false
+                panel = nil
+                isScrubbing = false
+            }
+            onFocusModeChange?()
+        }
+    }
 
     /// The transport bar (title, timeline, times).
     private(set) var controlsVisible = true
@@ -76,6 +100,8 @@ final class PlayerModel {
 
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored var onFocusModeChange: (() -> Void)?
+    @ObservationIgnored var onRetry: (() -> Void)?
+    @ObservationIgnored var onKeepWaiting: (() -> Void)?
 
     @ObservationIgnored private var trickplay: TrickplayProvider?
     @ObservationIgnored private var frameGenerator: AVAssetImageGenerator?
@@ -121,6 +147,20 @@ final class PlayerModel {
         if pendingSeek == nil { currentTime = time }
         if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
         bufferedTime = buffered
+    }
+
+    func setLoadingStream(_ loading: Bool) {
+        isLoadingStream = loading
+    }
+
+    /// Whether a spinner should be on screen.
+    var showsSpinner: Bool { (isBuffering || isLoadingStream) && !isScrubbing && problem == nil }
+
+    func retry() { onRetry?() }
+
+    func keepWaiting() {
+        problem = nil
+        onKeepWaiting?()
     }
 
     func update(status: AVPlayer.TimeControlStatus) {

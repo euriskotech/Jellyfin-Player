@@ -5,14 +5,17 @@ import JellyfinAPI
 /// send the file as-is and when it has to remux or transcode to HLS.
 enum AppDeviceProfile {
     static let maxBitrate = 120_000_000
+    /// Used when the player falls back to having the server convert everything.
+    static let convertBitrate = 20_000_000
 
-    static func make() -> DeviceProfile {
+    /// `convertOnly` asks for H.264/AAC HLS only, which every server can encode and every device can play.
+    static func make(convertOnly: Bool = false) -> DeviceProfile {
         var profile = DeviceProfile()
         profile.name = DeviceIdentity.clientName
         profile.maxStreamingBitrate = maxBitrate
         profile.maxStaticBitrate = maxBitrate
 
-        profile.directPlayProfiles = [
+        profile.directPlayProfiles = convertOnly ? [] : [
             DirectPlayProfile(
                 audioCodec: "aac,ac3,eac3,alac,flac,mp3",
                 container: "mp4,m4v,mov",
@@ -24,13 +27,13 @@ enum AppDeviceProfile {
         // HLS with fragmented MP4 segments works for both H.264 and HEVC on AVPlayer.
         var hls = TranscodingProfile(
             protocol: .hls,
-            audioCodec: "aac,ac3,eac3",
+            audioCodec: convertOnly ? "aac" : "aac,ac3,eac3",
             container: "mp4",
             context: .streaming,
-            maxAudioChannels: "6",
+            maxAudioChannels: convertOnly ? "2" : "6",
             minSegments: 2,
             type: .video,
-            videoCodec: "hevc,h264"
+            videoCodec: convertOnly ? "h264" : "hevc,h264"
         )
         hls.isBreakOnNonKeyFrames = true
         hls.enableSubtitlesInManifest = true

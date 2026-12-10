@@ -43,16 +43,22 @@ struct PlayerOverlay: View {
             TouchSurface(model: model)
             #endif
 
-            if model.controlsVisible || model.isScrubbing {
+            if (model.controlsVisible || model.isScrubbing), model.problem == nil {
                 chrome
                     .transition(.opacity)
             }
 
-            if model.isBuffering, !model.isScrubbing {
+            if model.showsSpinner {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
                     .allowsHitTesting(false)
+            }
+
+            if let problem = model.problem {
+                Color.black.opacity(0.55).ignoresSafeArea()
+                ProblemCard(model: model, problem: problem)
+                    .transition(.opacity)
             }
 
             if let panel = model.panel {
@@ -65,6 +71,7 @@ struct PlayerOverlay: View {
         }
         .animation(.easeInOut(duration: 0.25), value: model.controlsVisible)
         .animation(.easeInOut(duration: 0.25), value: model.panel)
+        .animation(.easeInOut(duration: 0.25), value: model.problem)
         .animation(.easeInOut(duration: 0.2), value: model.actionsActive)
         .foregroundStyle(.white)
     }
@@ -178,6 +185,57 @@ struct PlayerOverlay: View {
         .foregroundStyle(.white.opacity(0.7))
     }
     #endif
+}
+
+/// What went wrong, what the server was doing, and what to try next.
+private struct ProblemCard: View {
+    let model: PlayerModel
+    let problem: PlayerProblem
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: problem.canKeepWaiting ? "hourglass" : "exclamationmark.triangle.fill")
+                .font(.system(size: 44))
+            Text(problem.title)
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(problem.detail)
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            buttons
+                .padding(.top, 8)
+        }
+        .padding(36)
+        .frame(maxWidth: 820)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
+        .environment(\.colorScheme, .dark)
+        .padding(40)
+    }
+
+    private var buttons: some View {
+        ViewThatFits {
+            HStack(spacing: 20) { buttonList }
+            VStack(spacing: 14) { buttonList }
+        }
+        #if os(tvOS)
+        .focusSection()
+        #endif
+    }
+
+    @ViewBuilder private var buttonList: some View {
+        if let retryLabel = problem.retryLabel {
+            Button(retryLabel) { model.retry() }
+                .buttonStyle(.borderedProminent)
+        }
+        if problem.canKeepWaiting {
+            Button("Keep Waiting") { model.keepWaiting() }
+                .buttonStyle(.bordered)
+        }
+        Button("Close") { model.close() }
+            .buttonStyle(.bordered)
+    }
 }
 
 private struct HintLabel: View {

@@ -18,6 +18,19 @@ final class PlaybackSession {
         }
     }
 
+    /// How hard the server is asked to work. The player steps down this list when a stream won't start.
+    enum StreamMode: Int, Comparable {
+        /// Play the file as-is when AVPlayer can, otherwise let the server pick (usually repackaging to HLS).
+        case automatic
+        /// Never send the raw file: the server repackages it into HLS, copying video where it can.
+        case repackage
+        /// The server converts video and audio to H.264/AAC HLS at a moderate bitrate. Slowest for the server,
+        /// but the most likely to play.
+        case convert
+
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
     let item: BaseItemDto
     let selection: TrackSelection
     private let fromBeginning: Bool
@@ -36,6 +49,11 @@ final class PlaybackSession {
     private(set) var subtitlesBurnedIn = false
     /// The item with every field (chapters, trickplay), fetched when playback starts.
     private(set) var details: BaseItemDto?
+    private(set) var mode: StreamMode = .automatic
+    /// Short description of the file and what the server is doing with it, shown when playback has trouble.
+    private(set) var streamSummary = ""
+    /// Where to start instead of the saved resume point, after the player retried mid-film.
+    var startOverride: Double?
 
     init(
         item: BaseItemDto,
@@ -55,6 +73,7 @@ final class PlaybackSession {
     }
 
     var startSeconds: Double {
+        if let startOverride { return startOverride }
         guard !fromBeginning, let ticks = item.userData?.playbackPositionTicks, ticks > 0, item.userData?.isPlayed != true else { return 0 }
         return Double(ticks) / 10_000_000
     }
@@ -88,18 +107,38 @@ final class PlaybackSession {
 
     // MARK: Stream
 
-    func makePlayerItem() async throws -> AVPlayerItem {
+    /// The next, more conservative way to try if this stream won't start, or nil when there's nothing left to try.
+    var nextMode: StreamMode? {
+        switch mode {
+        case .automatic: playMethod == .directPlay ? .repackage : .convert
+        case .repackage: .convert
+        case .convert: nil
+        }
+    }
+
+    func makePlayerItem(mode: StreamMode = .automatic) async throws -> AVPlayerItem {
         guard let itemID = item.id else { throw PlaybackError.noMediaSource }
+        self.mode = mode
 
         var request = PlaybackInfoDto()
         request.userID = userID
-        request.deviceProfile = AppDeviceProfile.make()
-        request.maxStreamingBitrate = AppDeviceProfile.maxBitrate
-        request.enableDirectPlay = true
-        request.enableDirectStream = true
         request.enableTranscoding = true
-        request.allowAudioStreamCopy = true
-        request.allowVideoStreamCopy = true
+        switch mode {
+        case .automatic, .repackage:
+            request.deviceProfile = AppDeviceProfile.make()
+            request.maxStreamingBitrate = AppDeviceProfile.maxBitrate
+            request.enableDirectPlay = mode == .automatic
+            request.enableDirectStream = mode == .automatic
+            request.allowAudioStreamCopy = true
+            request.allowVideoStreamCopy = true
+        case .convert:
+            request.deviceProfile = AppDeviceProfile.make(convertOnly: true)
+            request.maxStreamingBitrate = AppDeviceProfile.convertBitrate
+            request.enableDirectPlay = false
+            request.enableDirectStream = false
+            request.allowAudioStreamCopy = false
+            request.allowVideoStreamCopy = false
+        }
         request.isAutoOpenLiveStream = true
         request.audioStreamIndex = selection.audioIndex
         // -1 tells the server explicitly that subtitles are off, rather than "use the file's default".
@@ -119,7 +158,7 @@ final class PlaybackSession {
             url = withAPIKey(full)
             playMethod = source.isSupportsDirectStream == true && transcodingURL.contains("Static=true")
                 ? .directStream : .transcode
-        } else if source.isSupportsDirectPlay == true || source.isSupportsDirectStream == true {
+        } else if mode == .automatic, source.isSupportsDirectPlay == true || source.isSupportsDirectStream == true {
             var parameters = Paths.GetVideoStreamParameters()
             parameters.isStatic = true
             parameters.mediaSourceID = source.id
@@ -135,6 +174,7 @@ final class PlaybackSession {
         }
 
         let streams = source.mediaStreams ?? []
+        streamSummary = Self.summary(source: source, streams: streams, method: playMethod, mode: mode)
         let chosen = streams.first { $0.type == .subtitle && $0.index == selection.subtitleIndex }
         subtitlesBurnedIn = chosen?.deliveryMethod == .encode
         // Subtitles AVPlayer will see as selectable tracks, in file order.
@@ -147,6 +187,27 @@ final class PlaybackSession {
         }
 
         return AVPlayerItem(asset: AVURLAsset(url: url))
+    }
+
+    /// e.g. "MKV · HEVC · TRUEHD. The server is repackaging it (container not supported)."
+    private static func summary(source: MediaSourceInfo, streams: [MediaStream], method: PlayMethod, mode: StreamMode) -> String {
+        let file = [
+            source.container?.uppercased(),
+            streams.first { $0.type == .video }?.codec?.uppercased(),
+            streams.first { $0.type == .audio }?.codec?.uppercased(),
+        ].compactMap { $0 }.joined(separator: " · ")
+        let action = switch method {
+        case .directPlay: "Playing the original file."
+        case .directStream: "The server is repackaging it."
+        default: mode == .convert ? "The server is converting it to H.264." : "The server is converting it."
+        }
+        var reasons = ""
+        if let url = source.transcodingURL,
+           let raw = URLComponents(string: url)?.queryItems?.first(where: { $0.name.lowercased() == "transcodereasons" })?.value,
+           !raw.isEmpty {
+            reasons = " (" + raw.replacingOccurrences(of: ",", with: ", ") + ")"
+        }
+        return file.isEmpty ? action : "\(file). \(action.dropLast())\(reasons)."
     }
 
     private func withAPIKey(_ url: URL) -> URL {
