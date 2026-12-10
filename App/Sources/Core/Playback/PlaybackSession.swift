@@ -186,6 +186,11 @@ final class PlaybackSession {
             }
         }
 
+        if playMethod != .directPlay {
+            // Start the server's transcode now, so AVPlayer doesn't time out waiting for it.
+            await HLSPrimer.prime(masterURL: url, startSeconds: startSeconds)
+        }
+
         return AVPlayerItem(asset: AVURLAsset(url: url))
     }
 
@@ -199,7 +204,7 @@ final class PlaybackSession {
         let action = switch method {
         case .directPlay: "Playing the original file."
         case .directStream: "The server is repackaging it."
-        default: mode == .convert ? "The server is converting it to H.264." : "The server is converting it."
+        default: mode == .convert ? "The server is converting it to H.264." : "The server is streaming it via HLS."
         }
         var reasons = ""
         if let url = source.transcodingURL,
