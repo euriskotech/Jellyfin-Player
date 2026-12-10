@@ -267,8 +267,11 @@ final class BuiltInEngine: PlayerEngine {
     /// mpv draws the picture itself with Metal (libplacebo) instead of handing frames to Apple's native output:
     /// from the start for Dolby Vision profile 7, or after the native output refused the file.
     private var usesMetal: Bool
-    /// Set while reloading with Metal after playback had already started, so it carries on by itself.
+    /// Set while reloading after playback had already started, so it carries on by itself.
     private var resumeAfterReload: Double?
+    /// Last resort for Dolby Vision files: drop the Dolby Vision metadata and play the HDR10 base layer.
+    private var stripsDolbyVision = false
+    private let isDolbyVision: Bool
 
     init(url: URL, session: PlaybackSession) {
         self.url = url
@@ -276,7 +279,9 @@ final class BuiltInEngine: PlayerEngine {
         // Dolby Vision profile 7 (UHD Blu-ray rips) can't go to Apple's native output reliably: VideoToolbox may
         // hand back software frames, which the native output refuses ("software Dolby Vision needs libplacebo
         // reshaping"). mpv's Metal output does the Dolby Vision reshaping itself with libplacebo.
-        let metal = session.sourceStreams.contains { $0.type == .video && $0.dvProfile == 7 }
+        let video = session.sourceStreams.first { $0.type == .video }
+        isDolbyVision = video?.dvProfile != nil || video?.videoRangeType?.rawValue.hasPrefix("DOVI") == true
+        let metal = video?.dvProfile == 7
         usesMetal = metal
         player = Self.makePlayer(metal: metal)
         hosting = UIHostingController(rootView: MPVVideoPlayer(player: player))
@@ -304,7 +309,7 @@ final class BuiltInEngine: PlayerEngine {
     var diagnostics: String? {
         var parts: [String] = []
         if let error = player.lastError { parts.append(error.message) }
-        parts.append(usesMetal ? "Output: Metal" : "Output: native")
+        parts.append((usesMetal ? "Output: Metal" : "Output: native") + (stripsDolbyVision ? ", Dolby Vision removed" : ""))
         if let decoder = player.mediaInformation.hardwareDecoder, !decoder.isEmpty { parts.append("Decoder: \(decoder)") }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
@@ -370,17 +375,23 @@ final class BuiltInEngine: PlayerEngine {
 
     private func handle(_ error: MPVPlayerError, fatal: Bool) {
         if case .nativeVideoOutputUnavailable = error, !usesMetal {
-            reloadWithMetal()
+            reload(stripDolbyVision: false)
+            return
+        }
+        if fatal, isDolbyVision, !stripsDolbyVision {
+            reload(stripDolbyVision: true)
             return
         }
         if fatal { fail(error.message) }
     }
 
-    /// Apple's native output refused the video: reload with mpv drawing it itself (Metal, via libplacebo),
-    /// from the same position.
-    private func reloadWithMetal() {
+    /// Reloads with mpv drawing the video itself (Metal, via libplacebo), from the same position:
+    /// after Apple's native output refused the video, or, stripping Dolby Vision so only the HDR10 base layer
+    /// is shown, when a Dolby Vision file fails even there.
+    private func reload(stripDolbyVision: Bool) {
         guard !didFail else { return }
         usesMetal = true
+        if stripDolbyVision { stripsDolbyVision = true }
         if didSignalReady {
             let position = currentSeconds
             resumeAfterReload = position > 0 ? position : session.startSeconds
@@ -389,6 +400,10 @@ final class BuiltInEngine: PlayerEngine {
         timingTask?.cancel()
         player.stop()
         player = Self.makePlayer(metal: true)
+        if stripsDolbyVision {
+            // mpv's format filter can drop Dolby Vision metadata, leaving the HDR10 picture underneath.
+            player.setProperty("vf", to: "format=dolbyvision=no")
+        }
         hosting.rootView = MPVVideoPlayer(player: player)
         start()
     }
