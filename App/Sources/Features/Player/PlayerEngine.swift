@@ -264,14 +264,21 @@ final class BuiltInEngine: PlayerEngine {
     private var timingTask: Task<Void, Never>?
     private var didSignalReady = false
     private var didFail = false
-    /// Set after Apple's native video output refused the file, e.g. an unusual Dolby Vision stream:
-    /// mpv then draws the picture itself with Metal (HDR10 base layer, tone-mapped as needed).
-    private var usesMetal = false
+    /// mpv draws the picture itself with Metal (libplacebo) instead of handing frames to Apple's native output:
+    /// from the start for Dolby Vision profile 7, or after the native output refused the file.
+    private var usesMetal: Bool
+    /// Set while reloading with Metal after playback had already started, so it carries on by itself.
+    private var resumeAfterReload: Double?
 
     init(url: URL, session: PlaybackSession) {
         self.url = url
         self.session = session
-        player = Self.makePlayer(metal: false)
+        // Dolby Vision profile 7 (UHD Blu-ray rips) can't go to Apple's native output reliably: VideoToolbox may
+        // hand back software frames, which the native output refuses ("software Dolby Vision needs libplacebo
+        // reshaping"). mpv's Metal output does the Dolby Vision reshaping itself with libplacebo.
+        let metal = session.sourceStreams.contains { $0.type == .video && $0.dvProfile == 7 }
+        usesMetal = metal
+        player = Self.makePlayer(metal: metal)
         hosting = UIHostingController(rootView: MPVVideoPlayer(player: player))
         hosting.view.backgroundColor = .black
         hosting.view.isUserInteractionEnabled = false
@@ -297,12 +304,13 @@ final class BuiltInEngine: PlayerEngine {
     var diagnostics: String? {
         var parts: [String] = []
         if let error = player.lastError { parts.append(error.message) }
+        parts.append(usesMetal ? "Output: Metal" : "Output: native")
         if let decoder = player.mediaInformation.hardwareDecoder, !decoder.isEmpty { parts.append("Decoder: \(decoder)") }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     func start() {
-        let start = session.startSeconds
+        let start = resumeAfterReload ?? session.startSeconds
         player.load(url, playAutomatically: false, startTime: start > 0 ? .milliseconds(Int64(start * 1000)) : nil)
         if let subtitle = session.externalSubtitleURL {
             player.loadExternalSubtitle(subtitle, selecting: .primary)
@@ -329,14 +337,23 @@ final class BuiltInEngine: PlayerEngine {
     private func handle(_ change: MPVPlaybackEvent.Change) {
         switch change {
         case .snapshot, .readinessChanged:
-            if player.isPlaybackReady, !didSignalReady {
+            if player.isPlaybackReady, resumeAfterReload != nil {
+                // Reloaded mid-play: pick the same tracks again and carry on.
+                resumeAfterReload = nil
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.prepare()
+                    self.player.play()
+                    self.events.tracksChanged()
+                }
+            } else if player.isPlaybackReady, !didSignalReady {
                 didSignalReady = true
                 events.ready()
             }
             emitStatus()
         case let .stateChanged(state):
             switch state {
-            case let .failed(error): fail(error.message)
+            case let .failed(error): handle(error, fatal: true)
             case .ended: events.ended()
             default: emitStatus()
             }
@@ -345,25 +362,39 @@ final class BuiltInEngine: PlayerEngine {
         case .mediaInformationChanged:
             events.tracksChanged()
         case let .error(error, fatal):
-            if fatal { fail(error.message) }
+            handle(error, fatal: fatal)
         default:
             break
         }
     }
 
-    private func fail(_ message: String) {
-        guard !didFail else { return }
-        if !usesMetal, !didSignalReady, message.localizedCaseInsensitiveContains("native video output") {
-            // Try again with mpv drawing the video itself before giving up.
-            usesMetal = true
-            eventTask?.cancel()
-            timingTask?.cancel()
-            player.stop()
-            player = Self.makePlayer(metal: true)
-            hosting.rootView = MPVVideoPlayer(player: player)
-            start()
+    private func handle(_ error: MPVPlayerError, fatal: Bool) {
+        if case .nativeVideoOutputUnavailable = error, !usesMetal {
+            reloadWithMetal()
             return
         }
+        if fatal { fail(error.message) }
+    }
+
+    /// Apple's native output refused the video: reload with mpv drawing it itself (Metal, via libplacebo),
+    /// from the same position.
+    private func reloadWithMetal() {
+        guard !didFail else { return }
+        usesMetal = true
+        if didSignalReady {
+            let position = currentSeconds
+            resumeAfterReload = position > 0 ? position : session.startSeconds
+        }
+        eventTask?.cancel()
+        timingTask?.cancel()
+        player.stop()
+        player = Self.makePlayer(metal: true)
+        hosting.rootView = MPVVideoPlayer(player: player)
+        start()
+    }
+
+    private func fail(_ message: String) {
+        guard !didFail else { return }
         didFail = true
         events.failed(message)
     }
