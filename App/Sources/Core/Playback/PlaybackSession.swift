@@ -188,7 +188,8 @@ final class PlaybackSession {
 
         if playMethod != .directPlay {
             // Start the server's transcode now, so AVPlayer doesn't time out waiting for it.
-            await HLSPrimer.prime(masterURL: url, startSeconds: startSeconds)
+            let report = await HLSPrimer.prime(masterURL: url, startSeconds: startSeconds)
+            streamSummary += "\n" + report
         }
 
         return AVPlayerItem(asset: AVURLAsset(url: url))
