@@ -254,7 +254,7 @@ final class AppleEngine: PlayerEngine {
 /// need no server conversion.
 @MainActor
 final class BuiltInEngine: PlayerEngine {
-    let player: MPVPlayer
+    private(set) var player: MPVPlayer
     private let url: URL
     private let session: PlaybackSession
     private let hosting: UIHostingController<MPVVideoPlayer>
@@ -264,14 +264,28 @@ final class BuiltInEngine: PlayerEngine {
     private var timingTask: Task<Void, Never>?
     private var didSignalReady = false
     private var didFail = false
+    /// Set after Apple's native video output refused the file, e.g. an unusual Dolby Vision stream:
+    /// mpv then draws the picture itself with Metal (HDR10 base layer, tone-mapped as needed).
+    private var usesMetal = false
 
     init(url: URL, session: PlaybackSession) {
         self.url = url
         self.session = session
-        player = MPVPlayer(configuration: .init(automaticallyPlays: false))
+        player = Self.makePlayer(metal: false)
         hosting = UIHostingController(rootView: MPVVideoPlayer(player: player))
         hosting.view.backgroundColor = .black
         hosting.view.isUserInteractionEnabled = false
+    }
+
+    /// UHD Blu-ray rips are usually Dolby Vision profile 7, which Apple's decoder can't take as-is.
+    /// Profile 7 compatibility converts it to profile 8.1 (dropping the enhancement layer, as Apple TV
+    /// players generally do), so it still plays in Dolby Vision.
+    private static func makePlayer(metal: Bool) -> MPVPlayer {
+        MPVPlayer(configuration: .init(
+            automaticallyPlays: false,
+            dolbyVisionPolicy: .profile7Compatibility,
+            videoOutput: metal ? .metal : .sampleBuffer
+        ))
     }
 
     var videoView: UIView { hosting.view }
@@ -339,6 +353,17 @@ final class BuiltInEngine: PlayerEngine {
 
     private func fail(_ message: String) {
         guard !didFail else { return }
+        if !usesMetal, !didSignalReady, message.localizedCaseInsensitiveContains("native video output") {
+            // Try again with mpv drawing the video itself before giving up.
+            usesMetal = true
+            eventTask?.cancel()
+            timingTask?.cancel()
+            player.stop()
+            player = Self.makePlayer(metal: true)
+            hosting.rootView = MPVVideoPlayer(player: player)
+            start()
+            return
+        }
         didFail = true
         events.failed(message)
     }
