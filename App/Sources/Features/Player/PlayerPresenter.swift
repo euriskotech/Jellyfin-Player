@@ -70,7 +70,7 @@ final class PlayerVideoView: UIView {
 /// - Back: hide the controls, then close the player.
 final class PlayerViewController: UIViewController {
     private let session: PlaybackSession
-    private let playerItem: AVPlayerItem
+    private var playerItem: AVPlayerItem
     private let onFinish: () -> Void
     private let player: AVPlayer
     let model: PlayerModel
@@ -82,6 +82,14 @@ final class PlayerViewController: UIViewController {
     private var statusObservation: NSKeyValueObservation?
     private var controlObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
+    private var watchdog: Task<Void, Never>?
+    /// Last time playback moved forward, or the user paused, or a stream was (re)started.
+    private var lastProgress = Date()
+    private var lastTickSeconds: Double = -1
+    /// How long a stream may sit loading or buffering before the player offers another way.
+    private static let stallLimit: TimeInterval = 25
+    private var isRetrying = false
     private var lastReported = Date.distantPast
     private var started = false
     private var finished = false
@@ -143,6 +151,8 @@ final class PlayerViewController: UIViewController {
         self.hosting = hosting
 
         model.onClose = { [weak self] in self?.close() }
+        model.onRetry = { [weak self] in self?.retry() }
+        model.onKeepWaiting = { [weak self] in self?.lastProgress = Date() }
 
         #if os(tvOS)
         hosting.view.isUserInteractionEnabled = false
@@ -163,22 +173,11 @@ final class PlayerViewController: UIViewController {
 
     @MainActor
     func start() {
-        statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .readyToPlay else { return }
-            Task { @MainActor in await self?.itemReady() }
-        }
+        observeItem()
 
         controlObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let status = player.timeControlStatus
             Task { @MainActor in self?.model.update(status: status) }
-        }
-
-        endObserver = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification,
-            object: playerItem,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.close() }
         }
 
         timeObserver = player.addPeriodicTimeObserver(
@@ -187,6 +186,170 @@ final class PlayerViewController: UIViewController {
         ) { [weak self] time in
             Task { @MainActor in await self?.tick(time.seconds) }
         }
+
+        startWatchdog()
+    }
+
+    /// Watches the current item for ready, failed and finished. Called again when the player retries.
+    @MainActor
+    private func observeItem() {
+        // .initial matters: a fast local stream can be ready before the player has finished appearing.
+        statusObservation = playerItem.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            switch item.status {
+            case .readyToPlay:
+                Task { @MainActor in await self?.itemReady() }
+            case .failed:
+                let error = item.error
+                Task { @MainActor in self?.streamFailed(error) }
+            default:
+                break
+            }
+        }
+
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] note in
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            Task { @MainActor in self?.streamFailed(error) }
+        }
+
+        lastProgress = Date()
+        model.setLoadingStream(true)
+    }
+
+    // MARK: Trouble
+
+    /// Every couple of seconds, checks whether the stream has been stuck loading or buffering for too long.
+    @MainActor
+    private func startWatchdog() {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !self.finished else { return }
+                self.checkForStall()
+            }
+        }
+    }
+
+    @MainActor
+    private func checkForStall() {
+        guard model.problem == nil, !isRetrying, !model.isScrubbing else { return }
+        // Paused by the user (after the stream started) isn't a stall.
+        if started, player.timeControlStatus == .paused {
+            lastProgress = Date()
+            return
+        }
+        guard Date().timeIntervalSince(lastProgress) > Self.stallLimit else { return }
+
+        var detail = started
+            ? "Playback stopped to buffer and hasn't picked up again."
+            : "The stream hasn't started after \(Int(Self.stallLimit)) seconds."
+        if let reason = player.reasonForWaitingToPlay, started {
+            detail += " (\(reason.rawValue))"
+        }
+        detail += "\n\n" + session.streamSummary
+        if let log = Self.lastErrorLog(playerItem) { detail += "\n" + log }
+        detail += "\n\n" + retryAdvice
+
+        model.problem = PlayerProblem(
+            title: started ? "Stuck buffering" : "This is taking too long",
+            detail: detail,
+            retryLabel: retryLabel,
+            canKeepWaiting: true
+        )
+    }
+
+    @MainActor
+    private func streamFailed(_ error: Error?) {
+        guard !finished, !isRetrying else { return }
+        var detail = error?.localizedDescription ?? "The stream couldn't be played."
+        if let underlying = (error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? NSError {
+            detail += " (\(underlying.domain) \(underlying.code))"
+        }
+        detail += "\n\n" + session.streamSummary
+        if let log = Self.lastErrorLog(playerItem) { detail += "\n" + log }
+        if retryLabel != nil { detail += "\n\n" + retryAdvice }
+
+        model.problem = PlayerProblem(
+            title: "Couldn't play this",
+            detail: detail,
+            retryLabel: retryLabel,
+            canKeepWaiting: false
+        )
+    }
+
+    private var retryLabel: String? {
+        switch session.nextMode {
+        case .repackage: "Try Server Repackaging"
+        case .convert: "Try Server Conversion"
+        default: nil
+        }
+    }
+
+    private var retryAdvice: String {
+        switch session.nextMode {
+        case .repackage: "Repackaging has the server rewrap the file without re-encoding it, which is quick."
+        case .convert: "Conversion has the server re-encode it to H.264. It's the most likely to play, but needs more server power and can take a moment to start."
+        default: "There's nothing else to try from here. Check the server's dashboard logs for an FFmpeg error."
+        }
+    }
+
+    /// The last HTTP or stream error AVPlayer logged, e.g. "Server said 500: Internal Server Error".
+    private static func lastErrorLog(_ item: AVPlayerItem) -> String? {
+        guard let event = item.errorLog()?.events.last else { return nil }
+        var parts: [String] = []
+        if event.errorStatusCode != 0 { parts.append("Error \(event.errorStatusCode)") }
+        if let comment = event.errorComment, !comment.isEmpty { parts.append(comment) }
+        return parts.isEmpty ? nil : "Player log: " + parts.joined(separator: ": ")
+    }
+
+    /// Asks the server for the next, more conservative stream and swaps it in, keeping the position.
+    @MainActor
+    private func retry() {
+        guard let mode = session.nextMode, !isRetrying else { return }
+        isRetrying = true
+        model.problem = nil
+        let wasStarted = started
+        let position = player.currentTime().seconds
+        player.pause()
+        statusObservation = nil
+        model.setLoadingStream(true)
+
+        Task { @MainActor in
+            defer { isRetrying = false; lastProgress = Date() }
+            // Ends the old play session so the server stops any transcode it was running for it.
+            if wasStarted { await session.reportStopped(positionSeconds: position) }
+            if wasStarted, position.isFinite, position > 1 { session.startOverride = position }
+            do {
+                let item = try await session.makePlayerItem(mode: mode)
+                guard !finished else { return }
+                started = false
+                playerItem = item
+                player.replaceCurrentItem(with: item)
+                observeItem()
+            } catch {
+                model.setLoadingStream(false)
+                model.problem = PlayerProblem(
+                    title: "Couldn't play this",
+                    detail: error.localizedDescription,
+                    retryLabel: nil,
+                    canKeepWaiting: false
+                )
+            }
+        }
     }
 
     @MainActor
@@ -194,27 +357,35 @@ final class PlayerViewController: UIViewController {
         guard !started else { return }
         started = true
         statusObservation = nil
+        let item = playerItem
 
-        await session.applySubtitleSelection(to: playerItem)
+        await session.applySubtitleSelection(to: item)
 
         let start = session.startSeconds
         if start > 0 {
             _ = await player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        guard item === playerItem, !finished else { return }
         player.play()
+        lastProgress = Date()
+        model.setLoadingStream(false)
         await session.reportStart(positionSeconds: start)
 
         model.configure(
             chapters: session.chapters,
             trickplay: session.makeTrickplay(),
-            asset: session.playMethod == .directPlay ? playerItem.asset : nil,
+            asset: session.playMethod == .directPlay ? item.asset : nil,
             subtitlesBurnedIn: session.subtitlesBurnedIn
         )
-        await model.loadTracks(from: playerItem)
+        await model.loadTracks(from: item)
     }
 
     @MainActor
     private func tick(_ seconds: Double) async {
+        if seconds.isFinite, abs(seconds - lastTickSeconds) > 0.05 {
+            if started, player.timeControlStatus == .playing { lastProgress = Date() }
+            lastTickSeconds = seconds
+        }
         let duration = playerItem.duration.seconds
         let buffered = playerItem.loadedTimeRanges
             .map(\.timeRangeValue)
@@ -262,8 +433,13 @@ final class PlayerViewController: UIViewController {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        watchdog?.cancel()
+        watchdog = nil
         timeObserver = nil
         endObserver = nil
+        failObserver = nil
+        statusObservation = nil
         controlObservation = nil
         let session = session
         let onFinish = onFinish
@@ -277,12 +453,12 @@ final class PlayerViewController: UIViewController {
 
     #if os(tvOS)
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        if model.actionsActive, let hostingView = hosting?.view { return [hostingView] }
+        if buttonsHaveFocus, let hostingView = hosting?.view { return [hostingView] }
         return [videoView]
     }
 
     private func focusModeChanged() {
-        let interactive = model.actionsActive
+        let interactive = buttonsHaveFocus
         hosting?.view.isUserInteractionEnabled = interactive
         videoView.acceptsFocus = !interactive
         setNeedsFocusUpdate()
@@ -290,7 +466,7 @@ final class PlayerViewController: UIViewController {
     }
 
     /// True while the button row (or a panel opened from it) has focus; the focus engine handles arrows then.
-    private var buttonsHaveFocus: Bool { model.actionsActive }
+    private var buttonsHaveFocus: Bool { model.actionsActive || model.problem != nil }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var unhandled = Set<UIPress>()
@@ -347,6 +523,10 @@ final class PlayerViewController: UIViewController {
 
     private func pressEnded(_ type: UIPress.PressType) {
         if buttonsHaveFocus {
+            if type == .menu, model.problem != nil {
+                close()
+                return
+            }
             if type == .menu {
                 if model.panel != nil {
                     model.panel = nil
