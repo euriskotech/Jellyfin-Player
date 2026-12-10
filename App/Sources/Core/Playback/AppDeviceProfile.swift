@@ -50,4 +50,20 @@ enum AppDeviceProfile {
 
         return profile
     }
+
+    /// For the built-in player (mpv), which plays practically any container and codec itself.
+    /// Everything is direct play; subtitle files outside the video are fetched separately.
+    static func makeBuiltIn() -> DeviceProfile {
+        var profile = DeviceProfile()
+        profile.name = DeviceIdentity.clientName
+        profile.maxStreamingBitrate = maxBitrate
+        profile.maxStaticBitrate = maxBitrate
+        // No container or codec lists means any.
+        profile.directPlayProfiles = [DirectPlayProfile(type: .video)]
+        profile.transcodingProfiles = []
+        let formats = ["srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "tx3g", "pgs", "pgssub", "dvdsub", "dvbsub", "vobsub", "sub", "sup"]
+        profile.subtitleProfiles = formats.map { SubtitleProfile(format: $0, method: .embed) }
+            + formats.map { SubtitleProfile(format: $0, method: .external) }
+        return profile
+    }
 }

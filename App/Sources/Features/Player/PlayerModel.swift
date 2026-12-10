@@ -44,7 +44,8 @@ final class PlayerModel {
 
     static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-    let player: AVPlayer
+    /// Apple's player or the built-in one. Swapped when the player retries another way.
+    @ObservationIgnored var engine: PlayerEngine
     let title: String
     let subtitle: String?
     let skipBackSeconds: Double
@@ -110,13 +111,9 @@ final class PlayerModel {
     @ObservationIgnored private var resumeAfterScrub = false
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var seekGeneration = 0
-    @ObservationIgnored private var legibleGroup: AVMediaSelectionGroup?
-    @ObservationIgnored private var audibleGroup: AVMediaSelectionGroup?
-    @ObservationIgnored private var legibleOptions: [AVMediaSelectionOption] = []
-    @ObservationIgnored private var audibleOptions: [AVMediaSelectionOption] = []
 
-    init(player: AVPlayer, title: String, subtitle: String?, duration: Double, skipBack: Int, skipForward: Int) {
-        self.player = player
+    init(engine: PlayerEngine, title: String, subtitle: String?, duration: Double, skipBack: Int, skipForward: Int) {
+        self.engine = engine
         self.title = title
         self.subtitle = subtitle
         self.duration = duration
@@ -130,6 +127,7 @@ final class PlayerModel {
         self.chapters = chapters
         self.trickplay = trickplay
         self.subtitlesBurnedIn = subtitlesBurnedIn
+        frameGenerator = nil
         if trickplay == nil, let asset {
             // No server thumbnails: grab frames straight from the file instead (direct play only).
             let generator = AVAssetImageGenerator(asset: asset)
@@ -163,35 +161,18 @@ final class PlayerModel {
         onKeepWaiting?()
     }
 
-    func update(status: AVPlayer.TimeControlStatus) {
-        isPlaying = status != .paused
-        isBuffering = status == .waitingToPlayAtSpecifiedRate
-        if status == .paused { showControls() } else { poke() }
+    func update(isPlaying playing: Bool, isBuffering buffering: Bool) {
+        isPlaying = playing
+        isBuffering = buffering
+        if !playing { showControls() } else { poke() }
     }
 
-    func loadTracks(from item: AVPlayerItem) async {
-        if let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
-            legibleGroup = group
-            legibleOptions = group.options
-            subtitleOptions = group.options.enumerated().map { PlayerTrackOption(id: $0.offset, name: Self.name(of: $0.element)) }
-            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-            selectedSubtitle = selected.flatMap { group.options.firstIndex(of: $0) }
-        }
-        if let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
-            audibleGroup = group
-            audibleOptions = group.options
-            audioOptions = group.options.enumerated().map { PlayerTrackOption(id: $0.offset, name: Self.name(of: $0.element)) }
-            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-            selectedAudio = selected.flatMap { group.options.firstIndex(of: $0) }
-        }
-    }
-
-    private static func name(of option: AVMediaSelectionOption) -> String {
-        var name = option.displayName
-        if option.hasMediaCharacteristic(.containsOnlyForcedSubtitles), !name.localizedCaseInsensitiveContains("forced") {
-            name += " (Forced)"
-        }
-        return name
+    /// Track lists as the engine reports them; ids are positions in these lists.
+    func setTracks(subtitles: [PlayerTrackOption], selectedSubtitle: Int?, audio: [PlayerTrackOption], selectedAudio: Int?) {
+        subtitleOptions = subtitles
+        self.selectedSubtitle = selectedSubtitle
+        audioOptions = audio
+        self.selectedAudio = selectedAudio
     }
 
     // MARK: Controls visibility
@@ -228,11 +209,11 @@ final class PlayerModel {
 
     func togglePlay() {
         if isScrubbing { commitScrub(); return }
-        if player.timeControlStatus == .paused {
+        if engine.isPaused {
             if duration > 0, currentTime >= duration - 1 { seek(to: 0) }
-            player.play()
+            engine.play()
         } else {
-            player.pause()
+            engine.pause()
         }
         showControls()
     }
@@ -254,24 +235,20 @@ final class PlayerModel {
         currentTime = target
         seekGeneration += 1
         let generation = seekGeneration
-        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.seekGeneration == generation else { return }
-                self.pendingSeek = nil
-            }
+        engine.seek(to: target) { [weak self] in
+            guard let self, self.seekGeneration == generation else { return }
+            self.pendingSeek = nil
         }
     }
 
     func restart() {
         seek(to: 0)
-        player.play()
+        engine.play()
     }
 
     func setRate(_ newRate: Float) {
         rate = newRate
-        player.defaultRate = newRate
-        if player.timeControlStatus != .paused { player.rate = newRate }
+        engine.setRate(newRate)
     }
 
     func close() {
@@ -310,8 +287,8 @@ final class PlayerModel {
 
     func beginScrub() {
         guard !isScrubbing else { return }
-        resumeAfterScrub = player.timeControlStatus != .paused
-        player.pause()
+        resumeAfterScrub = !engine.isPaused
+        engine.pause()
         scrubTime = pendingSeek ?? currentTime
         isScrubbing = true
         actionsActive = false
@@ -342,7 +319,7 @@ final class PlayerModel {
         scrubPrecision = nil
         previewTask?.cancel()
         seek(to: scrubTime)
-        player.play()
+        engine.play()
         poke()
     }
 
@@ -352,7 +329,7 @@ final class PlayerModel {
         isScrubbing = false
         scrubPrecision = nil
         previewTask?.cancel()
-        if resumeAfterScrub { player.play() }
+        if resumeAfterScrub { engine.play() }
         poke()
     }
 
@@ -382,18 +359,12 @@ final class PlayerModel {
     // MARK: Tracks
 
     func selectSubtitle(_ id: Int?) {
-        guard let group = legibleGroup, let item = player.currentItem else { return }
-        if let id, legibleOptions.indices.contains(id) {
-            item.select(legibleOptions[id], in: group)
-        } else {
-            item.select(nil, in: group)
-        }
+        engine.selectSubtitle(id)
         selectedSubtitle = id
     }
 
     func selectAudio(_ id: Int) {
-        guard let group = audibleGroup, let item = player.currentItem, audibleOptions.indices.contains(id) else { return }
-        item.select(audibleOptions[id], in: group)
+        engine.selectAudio(id)
         selectedAudio = id
     }
 

@@ -3,8 +3,8 @@ options:
   bundleIdPrefix: com.euriskotech
   createIntermediateGroups: true
   deploymentTarget:
-    iOS: "17.0"
-    tvOS: "17.0"
+    iOS: "18.0"   # MPVUI (built-in player) needs iOS/tvOS 18
+    tvOS: "18.0"
 
 configFiles:
   Debug: Config/App.xcconfig
@@ -22,6 +22,11 @@ packages:
   JellyfinAPI:
     url: https://github.com/jellyfin/jellyfin-sdk-swift
     exactVersion: "3.3.0"   # 3.3.1 and 3.4.0 do not compile (JellyfinSocket.swift uses `any Error?`)
+  # Built-in player (mpv) for files Apple's player can't play: MKV, DTS, TrueHD, PGS... Same engine as Swiftfin.
+  # Note: the bundled libmpv is GPL, which matters if the app ever goes on the App Store.
+  MPVUI:
+    url: https://github.com/LePips/MPVUI
+    exactVersion: "0.11.0"
 
 targets:
   # iPhone + iPad
@@ -38,6 +43,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: JellyfinAPI
+      - package: MPVUI
+        product: MPVUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.euriskotech.jellyfinplayer
@@ -97,6 +104,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: JellyfinAPI
+      - package: MPVUI
+        product: MPVUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.euriskotech.jellyfinplayer

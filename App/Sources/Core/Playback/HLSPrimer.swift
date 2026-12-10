@@ -18,20 +18,27 @@ enum HLSPrimer {
 
     /// Primes the stream at `masterURL` for playback from `startSeconds`. Never throws: if anything here
     /// fails, AVPlayer still gets the stream and reports its own error.
-    static func prime(masterURL: URL, startSeconds: Double) async {
-        guard let master = await text(at: masterURL),
-              let variantURL = firstURI(in: master, relativeTo: masterURL),
-              let variant = await text(at: variantURL)
-        else { return }
+    /// Returns what the server did, e.g. "Server: first segment ready in 4s, map in 0s", for the problem message.
+    @discardableResult
+    static func prime(masterURL: URL, startSeconds: Double) async -> String {
+        let master = await get(masterURL, bodyNeeded: true)
+        guard let body = master.body else { return "Server: master playlist " + master.outcome }
+        guard let variantURL = firstURI(in: body, relativeTo: masterURL) else { return "Server: master playlist had no streams" }
+        let variant = await get(variantURL, bodyNeeded: true)
+        guard let variantBody = variant.body else { return "Server: stream playlist " + variant.outcome }
 
-        let playlist = parse(variant, relativeTo: variantURL)
+        let playlist = parse(variantBody, relativeTo: variantURL)
+        var parts: [String] = []
         // The segment first: asking for it starts FFmpeg at that point and waits until it's written.
         if let segment = playlist.segment(at: startSeconds) {
-            await waitForResponse(segment)
+            parts.append("first segment " + (await get(segment, bodyNeeded: false)).outcome)
+        } else {
+            parts.append("no segments listed")
         }
         if let map = playlist.map {
-            await fetch(map)
+            parts.append("map " + (await get(map, bodyNeeded: true)).outcome)
         }
+        return "Server: " + parts.joined(separator: ", ")
     }
 
     // MARK: Playlists
@@ -85,20 +92,35 @@ enum HLSPrimer {
 
     // MARK: Network
 
-    private static func text(at url: URL) async -> String? {
-        guard let (data, response) = try? await session.data(from: url),
-              ((response as? HTTPURLResponse)?.statusCode ?? 0) < 400
-        else { return nil }
-        return String(data: data, encoding: .utf8)
+    private struct FetchResult {
+        var body: String?
+        /// "ready in 3s", "error 500 after 1s", "no answer after 45s".
+        var outcome: String
     }
 
-    /// Waits until the server starts answering, without downloading the whole (possibly large) segment.
-    private static func waitForResponse(_ url: URL) async {
-        guard let (bytes, _) = try? await session.bytes(from: url) else { return }
-        bytes.task.cancel()
-    }
-
-    private static func fetch(_ url: URL) async {
-        _ = try? await session.data(from: url)
+    /// Fetches `url`. Without `bodyNeeded` it only waits until the server starts answering, so a large
+    /// segment isn't downloaded twice.
+    private static func get(_ url: URL, bodyNeeded: Bool) async -> FetchResult {
+        let started = Date()
+        func elapsed() -> String { "\(Int(Date().timeIntervalSince(started).rounded()))s" }
+        do {
+            let status: Int
+            var body: String?
+            if bodyNeeded {
+                let (data, response) = try await session.data(from: url)
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                body = String(data: data, encoding: .utf8)
+            } else {
+                let (bytes, response) = try await session.bytes(from: url)
+                bytes.task.cancel()
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            }
+            guard status < 400 else { return FetchResult(body: nil, outcome: "error \(status) after \(elapsed())") }
+            return FetchResult(body: body ?? "", outcome: "ready in \(elapsed())")
+        } catch let error as URLError where error.code == .timedOut {
+            return FetchResult(body: nil, outcome: "no answer after \(elapsed())")
+        } catch {
+            return FetchResult(body: nil, outcome: "failed after \(elapsed()) (\((error as NSError).code))")
+        }
     }
 }

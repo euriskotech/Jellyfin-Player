@@ -2,7 +2,13 @@ import AVFoundation
 import Foundation
 import JellyfinAPI
 
-/// One play of one item: asks the server how to stream it, builds the AVPlayerItem,
+/// What the player is handed: an item for Apple's player, or the original file for the built-in one.
+enum PlayerStream {
+    case apple(AVPlayerItem)
+    case builtIn(URL)
+}
+
+/// One play of one item: asks the server how to stream it, builds the stream for the right player,
 /// and reports start, progress and stop so resume points and watched status stay in sync.
 @MainActor
 final class PlaybackSession {
@@ -20,8 +26,11 @@ final class PlaybackSession {
 
     /// How hard the server is asked to work. The player steps down this list when a stream won't start.
     enum StreamMode: Int, Comparable {
-        /// Play the file as-is when AVPlayer can, otherwise let the server pick (usually repackaging to HLS).
+        /// Play the file as-is in Apple's player when it can, otherwise in the built-in player
+        /// (or, with the Apple-only setting, let the server repackage it to HLS).
         case automatic
+        /// The original file, straight from the server, in the built-in (mpv) player.
+        case builtIn
         /// Never send the raw file: the server repackages it into HLS, copying video where it can.
         case repackage
         /// The server converts video and audio to H.264/AAC HLS at a moderate bitrate. Slowest for the server,
@@ -50,6 +59,13 @@ final class PlaybackSession {
     /// The item with every field (chapters, trickplay), fetched when playback starts.
     private(set) var details: BaseItemDto?
     private(set) var mode: StreamMode = .automatic
+    /// True when the current stream is for the built-in player.
+    private(set) var usesBuiltIn = false
+    /// Every stream in the chosen version, so the built-in player can match up tracks by index.
+    private(set) var sourceStreams: [MediaStream] = []
+    /// A subtitle file outside the video (e.g. an .srt beside it) for the built-in player to load.
+    private(set) var externalSubtitleURL: URL?
+    private let engineChoice: PlayerEngineChoice
     /// Short description of the file and what the server is doing with it, shown when playback has trouble.
     private(set) var streamSummary = ""
     /// Where to start instead of the saved resume point, after the player retried mid-film.
@@ -70,6 +86,7 @@ final class PlaybackSession {
         userID = library.session.account.userID
         skipBackSeconds = library.playback.skipBackSeconds
         skipForwardSeconds = library.playback.skipForwardSeconds
+        engineChoice = library.playback.engine
     }
 
     var startSeconds: Double {
@@ -110,21 +127,98 @@ final class PlaybackSession {
     /// The next, more conservative way to try if this stream won't start, or nil when there's nothing left to try.
     var nextMode: StreamMode? {
         switch mode {
-        case .automatic: playMethod == .directPlay ? .repackage : .convert
+        case .automatic:
+            if usesBuiltIn { .repackage }
+            else if playMethod == .directPlay { engineChoice == .apple ? .repackage : .builtIn }
+            else { .convert }
+        case .builtIn: .repackage
         case .repackage: .convert
         case .convert: nil
         }
     }
 
-    func makePlayerItem(mode: StreamMode = .automatic) async throws -> AVPlayerItem {
+    func makeStream(mode: StreamMode = .automatic) async throws -> PlayerStream {
+        if mode == .builtIn || (mode == .automatic && engineChoice == .builtIn) {
+            return try await makeBuiltInStream(mode: mode)
+        }
+        let item = try await makePlayerItem(mode: mode)
+        // Apple's player can't take this file as it is: play the original in the built-in player instead
+        // of asking the server to convert it.
+        if mode == .automatic, engineChoice == .automatic, playMethod != .directPlay {
+            return try await makeBuiltInStream(mode: mode)
+        }
+        if playMethod != .directPlay, let url = (item.asset as? AVURLAsset)?.url {
+            // Start the server's transcode now, so AVPlayer doesn't time out waiting for it.
+            let report = await HLSPrimer.prime(masterURL: url, startSeconds: startSeconds)
+            streamSummary += "\n" + report
+        }
+        return .apple(item)
+    }
+
+    /// The original file for the built-in player. The server does no work beyond sending the file.
+    private func makeBuiltInStream(mode: StreamMode) async throws -> PlayerStream {
         guard let itemID = item.id else { throw PlaybackError.noMediaSource }
         self.mode = mode
+        usesBuiltIn = true
+
+        var request = PlaybackInfoDto()
+        request.userID = userID
+        request.deviceProfile = AppDeviceProfile.makeBuiltIn()
+        request.maxStreamingBitrate = AppDeviceProfile.maxBitrate
+        request.enableDirectPlay = true
+        request.enableDirectStream = true
+        request.enableTranscoding = false
+        request.isAutoOpenLiveStream = true
+        request.audioStreamIndex = selection.audioIndex
+        request.subtitleStreamIndex = selection.subtitleIndex ?? -1
+        request.mediaSourceID = requestedSourceID ?? item.mediaSources?.first?.id
+
+        let response = try await client.send(
+            Paths.getPostedPlaybackInfo(itemID: itemID, parameters: .init(userID: userID), request)
+        ).value
+        guard let source = response.mediaSources?.first(where: { $0.id == request.mediaSourceID }) ?? response.mediaSources?.first else { throw PlaybackError.noMediaSource }
+        playSessionID = response.playSessionID
+        mediaSourceID = source.id
+        playMethod = .directPlay
+
+        var parameters = Paths.GetVideoStreamParameters()
+        parameters.isStatic = true
+        parameters.mediaSourceID = source.id
+        parameters.playSessionID = response.playSessionID
+        parameters.deviceID = DeviceIdentity.deviceID
+        guard let url = client.url(with: Paths.getVideoStream(itemID: itemID, parameters: parameters), queryAPIKey: true) else {
+            throw PlaybackError.noStreamURL
+        }
+
+        let streams = source.mediaStreams ?? []
+        sourceStreams = streams
+        subtitlesBurnedIn = false
+        subtitleStreams = []
+        externalSubtitleURL = nil
+        if let chosen = streams.first(where: { $0.type == .subtitle && $0.index == selection.subtitleIndex }),
+           chosen.isExternal == true,
+           let path = chosen.deliveryURL,
+           let full = client.url(path: path) {
+            externalSubtitleURL = withAPIKey(full)
+        }
+
+        let file = Self.fileDescription(source: source, streams: streams)
+        streamSummary = (file.isEmpty ? "" : file + ". ") + "Playing the original file in the built-in player."
+        return .builtIn(url)
+    }
+
+    private func makePlayerItem(mode: StreamMode) async throws -> AVPlayerItem {
+        guard let itemID = item.id else { throw PlaybackError.noMediaSource }
+        self.mode = mode
+        usesBuiltIn = false
+        sourceStreams = []
+        externalSubtitleURL = nil
 
         var request = PlaybackInfoDto()
         request.userID = userID
         request.enableTranscoding = true
         switch mode {
-        case .automatic, .repackage:
+        case .automatic, .builtIn, .repackage:
             request.deviceProfile = AppDeviceProfile.make()
             request.maxStreamingBitrate = AppDeviceProfile.maxBitrate
             request.enableDirectPlay = mode == .automatic
@@ -186,21 +280,20 @@ final class PlaybackSession {
             }
         }
 
-        if playMethod != .directPlay {
-            // Start the server's transcode now, so AVPlayer doesn't time out waiting for it.
-            await HLSPrimer.prime(masterURL: url, startSeconds: startSeconds)
-        }
-
         return AVPlayerItem(asset: AVURLAsset(url: url))
     }
 
     /// e.g. "MKV · HEVC · TRUEHD. The server is repackaging it (container not supported)."
-    private static func summary(source: MediaSourceInfo, streams: [MediaStream], method: PlayMethod, mode: StreamMode) -> String {
-        let file = [
+    private static func fileDescription(source: MediaSourceInfo, streams: [MediaStream]) -> String {
+        [
             source.container?.uppercased(),
             streams.first { $0.type == .video }?.codec?.uppercased(),
             streams.first { $0.type == .audio }?.codec?.uppercased(),
         ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func summary(source: MediaSourceInfo, streams: [MediaStream], method: PlayMethod, mode: StreamMode) -> String {
+        let file = fileDescription(source: source, streams: streams)
         let action = switch method {
         case .directPlay: "Playing the original file."
         case .directStream: "The server is repackaging it."

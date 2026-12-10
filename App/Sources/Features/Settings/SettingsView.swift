@@ -68,6 +68,14 @@ struct SettingsView: View {
             }
 
             Section {
+                Picker("Player", selection: $playback.engine) {
+                    ForEach(PlayerEngineChoice.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text(playback.engine.explanation)
+            }
+
+            Section {
                 Picker("Skip back", selection: $playback.skipBackSeconds) {
                     ForEach(PlaybackPreferences.skipChoices, id: \.self) { Text("\($0) seconds").tag($0) }
                 }
